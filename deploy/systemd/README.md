@@ -116,18 +116,32 @@ address on each OpenBao node and allow only their actual source CIDRs.
    ```
 
    Preserve the other JWT settings. Set `authentication.jwt.issuer` to
-   the actual Teleport cluster name and `authentication.jwt.jwks_url` to
+   the Teleport cluster name, shown as `Cluster` in `tsh status`. It is a
+   name with no `https://`. Set `authentication.jwt.jwks_url` to
    `https://teleport.example.com/.well-known/jwks.json` using your Teleport
-   Proxy hostname. Set `listeners.application.allowed_cidrs` to the actual
-   TCP source addresses of your App Service agents. Keep this list nonempty.
-4. In `/etc/dex/config.yaml` set `issuer: https://dex.labapps.sub.example.com`
+   Proxy hostname.
+4. In the same proxy file, set the application allowlist to this host's IP
+   address. The supplied `10.10.10.20/32` is a placeholder. If you leave it,
+   sign-in fails with **Forbidden**. Find the address with
+   `getent ahostsv4 bost-vault-01.sub.example.com`.
+
+   ```yaml
+   listeners:
+     application:
+       allowed_cidrs: ["<host IP address>/32"]
+   ```
+
+   If the Teleport App Service runs on another host, use that host's IP.
+5. In `/etc/dex/config.yaml` set `issuer: https://dex.labapps.sub.example.com`
    and keep `web.http: 127.0.0.1:5556`. In `staticClients`, keep client ID
    `openbao` and set its secret to a fresh value generated in a private
    terminal with `openssl rand -hex 32`. Use that same secret in OpenBao.
    Keep the file owned by root:dex with mode 0640.
-5. Set the client UI redirect to
+6. Set the client UI redirect to
    `https://openbao.labapps.sub.example.com/ui/vault/auth/oidc/oidc/callback`
-   using your actual public OpenBao hostname. Keep the localhost CLI
+   using your actual public OpenBao hostname. Set the same URL in
+   `redirectURIs` in `/etc/dex/config.yaml` and in `allowed_redirect_uris`
+   on the OpenBao role. The two must match exactly. Keep the localhost CLI
    redirect only if you also allow CLI login in OpenBao.
 
 ### Choose Dex storage
@@ -351,7 +365,7 @@ the private key after installation. Restart the JWT proxy on renewal.
 
 * **OpenBao on 443.** With a self-signed certificate, or a CA that its process
   does not already trust, include `oidc_discovery_ca_pem=@/path/to/issuer-ca.pem`
-  in the OIDC configuration command in `openbao.md` in step 6.
+  in the OIDC configuration command in step 6.
   The path is on the machine running the Bao CLI. For the step 5 HTTPS
   checks, add `--cacert "$tls_work/issuer-ca.pem"` to each curl command.
 * **JWT proxy fetching Teleport JWKS.** The optional
@@ -457,7 +471,9 @@ each app. The RPM also includes a generic static example in
 ### Validate the App Service configuration
 
 From the App Service host, expect HTTP 401 from the origin without a
-Teleport assertion. A 403 suggests a source CIDR mismatch. If you set
+Teleport assertion. A 403 means this host's IP is missing from
+`listeners.application.allowed_cidrs`. Set it as shown in step 4 and restart
+the JWT proxy. If you set
 `insecure_skip_verify` for testing, add `-k` to this command to match.
 Otherwise resolve any TLS errors before continuing.
 
@@ -476,23 +492,139 @@ sudo teleport configure --test="$config" &&
   sudo systemctl status --no-pager teleport.service
 ```
 
-### Connect OpenBao and verify access
+### Connect OpenBao to Dex
+
+Run these commands as an OpenBao administrator in a Bash shell with `bao` and
+`jq`. Review existing auth mounts first with `bao auth list`. If `oidc/` is
+already in use, do not overwrite its configuration.
+
+This section covers one basic setup. For more examples and detailed
+information, see `openbao.md`. The RPM installs it at
+`/usr/share/doc/teleport-jwt-proxy/openbao.md`. In the source repository it is
+`examples/openbao.md`.
+
+1. Enable OIDC and point it at Dex. At the prompt, paste the client secret
+   from `/etc/dex/config.yaml` (step 4). Leave `oidc_client_secret=-` as
+   written, because `-` reads the secret from the prompt. Remove the
+   `oidc_discovery_ca_pem` line if OpenBao already trusts the CA that issued
+   the proxy certificate.
+
+   ```bash
+   bao auth enable -path=oidc oidc
+
+   read -r -s -p 'Dex client secret: ' OPENBAO_CLIENT_SECRET
+   printf '\n'
+   printf '%s' "$OPENBAO_CLIENT_SECRET" | bao write auth/oidc/config \
+     oidc_discovery_url=https://dex.labapps.sub.example.com \
+     oidc_discovery_ca_pem=@/path/to/issuer-ca.pem \
+     oidc_client_id=openbao \
+     oidc_client_secret=- \
+     default_role=teleport
+   unset OPENBAO_CLIENT_SECRET
+   ```
+
+2. Create the login role. Replace the hostname with your public OpenBao
+   hostname. This URL must match `redirectURIs` in `/etc/dex/config.yaml`
+   exactly.
+
+   ```bash
+   bao write auth/oidc/role/teleport \
+     role_type=oidc \
+     user_claim=sub \
+     groups_claim=groups \
+     oidc_scopes=profile,groups \
+     allowed_redirect_uris="https://openbao.labapps.sub.example.com/ui/vault/auth/oidc/oidc/callback" \
+     token_policies=default \
+     token_ttl=15m \
+     token_max_ttl=30m \
+     token_explicit_max_ttl=30m
+   ```
+
+### Map a Teleport role to an OpenBao policy
+
+This example gives the existing policy `admin-policy` to everyone with the
+Teleport role `editor`. Use the command line or the UI. Each Teleport role
+needs its own OpenBao group, because an external group can have only one
+alias. `openbao.md` shows a second role mapped to the same policy.
+
+**Command line**
+
+```bash
+bao write identity/group \
+  name=teleport-editor type=external policies=admin-policy
+GROUP_ID=$(bao read -field=id identity/group/name/teleport-editor)
+MOUNT_ACCESSOR=$(bao auth list -format=json | jq -er '.["oidc/"].accessor')
+
+# The alias name must match the Teleport role exactly, including case.
+bao write identity/group-alias \
+  name=editor \
+  mount_accessor="$MOUNT_ACCESSOR" \
+  canonical_id="$GROUP_ID"
+```
+
+**OpenBao UI**
+
+1. Sign in as an administrator. Open **Access**, then **Groups**.
+2. Select **Create group**. Set **Name** to `teleport-editor`, **Type** to
+   `external` and **Policies** to `admin-policy`. Select **Create**.
+3. On the group's page, select **Add alias**.
+4. Set **Name** to `editor`, exactly as the role appears in Teleport. For
+   **Auth Backend**, choose `oidc/ (oidc)`. Select **Create**.
+
+### Verify access
 
 1. Check both apps appear in the Teleport UI or `tsh apps ls` for a test
-   user. Review existing OpenBao auth mounts before enabling OIDC.
-2. Follow the commands in `/usr/share/doc/teleport-jwt-proxy/openbao.md`
-   for the OIDC role and external groups. Replace `dex.example.com` with
-   `dex.labapps.sub.example.com` and `bao.example.com` with the actual
-   OpenBao app hostname. Use the client secret and exact redirect URIs
-   configured in step 4. Map each approved group to a specific policy.
-3. Launch OpenBao from Teleport, select OIDC and verify sign-in without
-   a second password prompt. Check both allowed and denied paths with two
-   test users who have different roles. Existing OpenBao tokens may remain
-   valid until expiry or revocation after a Teleport role change.
-4. After a successful persistent setup, enable both services at boot with
+   user.
+2. Launch OpenBao from Teleport, select OIDC and verify sign-in without
+   a second password prompt.
+3. Check that the user was added to the group. `member_entity_ids` should
+   list one entry. In the UI, look at the group's **Members** tab.
+
+   ```sh
+   bao read identity/group/name/teleport-editor
+   ```
+
+4. Check both allowed and denied paths with two test users who have
+   different roles. Existing OpenBao tokens may remain valid until expiry or
+   revocation after a Teleport role change.
+5. After a successful persistent setup, enable both services at boot with
    `sudo systemctl enable dex.service teleport-jwt-proxy.service`.
 
-## 7. Upgrades and removal
+## 7. Troubleshooting
+
+Match what you see during sign-in to the fix.
+
+| What you see | Cause | Fix |
+|---|---|---|
+| `404` from `/auth` on the OpenBao host | Expected. That listener refuses browser routes. | None needed |
+| Forbidden | The App Service host's IP is not in the allowlist | Set `listeners.application.allowed_cidrs` in the proxy config (step 4) |
+| Unauthorized | `issuer` or `audiences` does not match the Teleport token | Set `issuer` to the `Cluster` name from `tsh status`, and `audiences` to the exact `uri` of the `dex` app in `teleport.yaml` |
+| Bad Request, Unregistered redirect_uri | Dex does not have OpenBao's callback URL | Add the exact URL to `redirectURIs` in `/etc/dex/config.yaml` |
+| Service Unavailable | The proxy cannot load Teleport's signing keys | Check `jwks_url` and that the host can reach it |
+| Signed in, but no access | The Teleport role is not mapped to a policy | Check the group and alias (step 6) |
+
+The proxy config is `/etc/teleport-jwt-proxy/config.yaml`. Restart the
+service whose file you changed, then sign in again.
+
+```sh
+sudo -u teleport-jwt-proxy /usr/bin/teleport-jwt-proxy --check-config
+sudo systemctl restart teleport-jwt-proxy.service
+sudo systemctl restart dex.service
+```
+
+To see the callback URLs OpenBao allows:
+
+```sh
+bao read -field=allowed_redirect_uris auth/oidc/role/teleport
+```
+
+To see service logs:
+
+```sh
+sudo journalctl -u dex -u teleport-jwt-proxy -n 100 --no-pager
+```
+
+## 8. Upgrades and removal
 
 Review Dex database migrations and back up the database before upgrades.
 Install a newer RPM with `sudo dnf upgrade ./<new-package>.rpm` using its
