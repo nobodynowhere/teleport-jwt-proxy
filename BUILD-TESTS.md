@@ -22,7 +22,7 @@ validates the archive with crane.
 ## Inspect the packages before deployment
 
 ```sh
-rpm_file=dist/teleport-jwt-proxy-0.4.0-1.el9.x86_64.rpm
+rpm_file=dist/teleport-jwt-proxy-0.4.0-2.el9.x86_64.rpm
 rpm -qplv "$rpm_file"
 rpm -qp --scripts "$rpm_file"
 rpm -qpc "$rpm_file"

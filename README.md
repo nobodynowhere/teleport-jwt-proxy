@@ -67,7 +67,7 @@ before forwarding. The proxy injects mapped headers only on
 
 | Artifact under `dist/` | Use |
 |---|---|
-| `teleport-jwt-proxy-0.4.0-1.el9.x86_64.rpm` | Install both systemd services on OL9 |
+| `teleport-jwt-proxy-0.4.0-2.el9.x86_64.rpm` | Install both systemd services on OL9 |
 | `teleport-jwt-proxy-0.4.0-linux-amd64.image.tar` | Load the shared image into your registry or nodes |
 | `teleport-jwt-proxy-0.4.0.tgz` | Install the Helm chart with your non-secret proxy settings and existing Secrets |
 
@@ -129,7 +129,7 @@ following from their directory. Review any [existing manual installation](deploy
 first. For Helm, follow the [Kubernetes instructions](deploy/kubernetes/README.md).
 
 ```sh
-rpm_file=teleport-jwt-proxy-0.4.0-1.el9.x86_64.rpm
+rpm_file=teleport-jwt-proxy-0.4.0-2.el9.x86_64.rpm
 sha256sum -c "$rpm_file.sha256" && sudo dnf install "./$rpm_file"
 ```
 
@@ -140,6 +140,10 @@ The package leaves both services stopped on first installation. It does
 not change DNS, firewall policy, OpenBao or database settings. Dex embeds
 its web assets. The target needs no build tools.
 
+For an administrator's quick reference, run `man teleport-jwt-proxy`.
+The complete systemd installation guide is installed at
+`/usr/share/doc/teleport-jwt-proxy/README.md`.
+
 Edit `/etc/dex/config.yaml` and `/etc/teleport-jwt-proxy/config.yaml`. Use
 actual cluster name, audience, names, ports, source IPs and credentials.
 Keep Dex's config root:dex 0640. Generate the OAuth client secret using,
@@ -148,69 +152,15 @@ secret in OpenBao and keep it out of the repository.
 
 ### Choose Dex storage
 
-Only Dex needs storage. The JWT proxy is stateless. This setup leaves
-OpenBao's storage and Teleport's identity data alone. Dex stores sensitive
-OIDC state including signing keys, authorization requests and codes.
-
-**Persistent deployment.** Use the PostgreSQL configuration in
-[examples/dex.yaml](examples/dex.yaml). An existing PostgreSQL server is
-fine. Give Dex its own database and login. Keep its password separate
-from the OAuth client secret. Dex [runs migrations automatically](https://dexidp.io/docs/configuration/storage/#sql)
-when it connects. It needs to create and alter its tables. Back up an
-existing Dex database before upgrading because migrations have no automatic
-rollback.
-
-For a fresh database, run the following in an administrator's `psql`
-session after checking that both names are available. The
-[`\password` prompt](https://www.postgresql.org/docs/current/app-psql.html)
-keeps the password out of command history.
-
-```sql
-CREATE ROLE dex LOGIN;
-\password dex
-CREATE DATABASE dex OWNER dex;
-\connect dex
-REVOKE CREATE ON SCHEMA public FROM PUBLIC;
-GRANT USAGE, CREATE ON SCHEMA public TO dex;
-```
-
-Allow the Dex host to connect to that database as the Dex role over TLS
-(default TCP 5432). Configure PostgreSQL access rules and the firewall for
-the actual Dex source address. On the Dex host, set `storage.config` in
-`/etc/dex/config.yaml` to the database hostname, port, database, user and
-password. Keep `ssl.mode: verify-full` and `ssl.caFile: /etc/dex/postgres-ca.pem`.
-Use a hostname covered by the [database server certificate](https://www.postgresql.org/docs/current/libpq-ssl.html).
-Install its issuing CA after the installer creates the Dex account.
-
-```sh
-sudo install -o root -g dex -m 0640 postgres-ca.pem /etc/dex/postgres-ca.pem
-```
-
-If the PostgreSQL client is available, test from the Dex host with the
-real hostname and enter the database password when prompted. Expect
-`dex`, `dex` and true for both schema privileges with the default names.
-
-```sh
-sudo -u dex psql -X -W \
-  'host=postgres.example.com port=5432 dbname=dex user=dex sslmode=verify-full sslrootcert=/etc/dex/postgres-ca.pem' \
-  -c "SELECT current_database(), current_user, has_schema_privilege('public', 'USAGE'), has_schema_privilege('public', 'CREATE');"
-```
-
-**Temporary single-instance test.** To test login before PostgreSQL is
-available, replace the entire `storage` block in `/etc/dex/config.yaml`
-with the following. Leave the rest of the file intact.
-
-```yaml
-storage:
-  type: memory
-```
-
-Skip the database and its CA for this test. Keep both proxy listeners on
-TLS. Restarting Dex discards signing keys and pending authorization state.
-Switching to PostgreSQL starts a separate store. Repeat the login test
-after switching. Use persistent storage for ongoing deployments.
+Dex uses PostgreSQL for persistent OIDC state. The proxy is stateless.
+See [database provisioning and the optional in-memory test](deploy/systemd/README.md#choose-dex-storage)
+for the SQL commands, TLS verification and migration requirements.
 
 ### TLS
+
+Start with the [certificate generation and trust instructions](deploy/systemd/README.md#generate-and-install-tls-certificates)
+for a worked example using OpenSSL. Substitute the names below for
+the lab hostnames if you use the separate-host layout.
 
 Provide a private-key/certificate pair for each adapter TLS listener.
 The example uses one certificate valid for **both** `dex-origin.example.com`
@@ -287,23 +237,107 @@ temporarily fails, it may continue to use the last accepted keyset up to
 
 ## 4. Publish Teleport apps
 
-Merge `examples/teleport-apps.yaml` into your existing App Service config
-(or create equivalent dynamic app resources). It uses static app config
-syntax. Grant the appropriate Teleport roles access to both apps. The adapter
-uses Teleport's default injected `Teleport-Jwt-Assertion`; no custom JWT
-rewrite header needed. In the Dex app, use `jwt_claims: roles` to omit traits.
-Confirm the JWT `iss` is the actual Teleport cluster name and its `aud`
-matches the registered Dex origin URI, including the port and any trailing
-slash. Set JWKS URL to the Teleport Application Access endpoint
-`https://<teleport-proxy>/.well-known/jwks.json` (not workload identity JWKS).
-Never obtain a real user's token through logs; inspect claims only in an
-authorized controlled test, without retaining the raw assertion.
+### Edit the Teleport App Service configuration
 
-Example claims from a verified JWT:
+For OpenBao and the proxy on `bost-vault-01.sub.example.com` with Dex at
+`https://dex.labapps.sub.example.com`, use the
+[same-host teleport.yaml example](deploy/systemd/README.md#6-same-host-teleportyaml-example).
+It shows the two changes to make when OpenBao is already published.
+
+Both deployment methods require a separate change on the **Teleport App
+Service** that publishes OpenBao. The RPM and Helm chart leave Teleport
+untouched. For static apps, edit the active `teleport.yml` or
+[`teleport.yaml` (default `/etc/teleport.yaml`)](https://goteleport.com/docs/reference/deployment/config/).
+Check the service's `--config` or `-c` argument before editing. For a
+managed agent, update the configuration source used by its deployment.
+If an app is managed as a dynamic resource, update its existing definition
+there and avoid registering a second static copy.
+
+Back up the active configuration. Merge the following
+[static app example](examples/teleport-apps.yaml) into the existing
+`app_service.apps` list. Preserve other apps, labels, rewrites and cluster
+settings. **If OpenBao is already published**, keep its name, URI and
+public address, and append `dex` to its `required_apps` list. Add the
+Dex entry once. Replace the example hostnames with your own.
+
+```yaml
+app_service:
+  enabled: yes
+  apps:
+    - name: dex
+      uri: https://dex-origin.example.com:8443
+      public_addr: dex.example.com
+      rewrite:
+        jwt_claims: roles
+    - name: openbao
+      uri: https://openbao-origin.example.com:8200
+      public_addr: bao.example.com
+      required_apps:
+        - dex
+      rewrite:
+        jwt_claims: none
+```
+
+* The Dex `uri` must reach the JWT proxy's **application listener on 8443**.
+  Keep Dex port 5556 private and reserve the 443 backchannel for OpenBao.
+  Copy the exact URI, including port and any trailing slash, into
+  `authentication.jwt.audiences` in the proxy YAML. Set
+  `authentication.jwt.issuer` to the Teleport cluster name and
+  `authentication.jwt.jwks_url` to `https://teleport.example.com/.well-known/jwks.json`
+  using the actual Teleport Proxy hostname.
+* Use the Dex `public_addr` with `https://` as the issuer in the proxy,
+  Dex and OpenBao. Use OpenBao's public hostname for the UI redirect in
+  both Dex and OpenBao. Verify browser DNS and Teleport's public certificate
+  cover both app names. The App Service must resolve each private origin
+  and trust its TLS certificate.
+* Dex needs `rewrite.jwt_claims: roles`. Teleport supplies
+  `Teleport-Jwt-Assertion` automatically. Leave `X-Remote-*` header creation
+  to the proxy. On OpenBao, `jwt_claims: none` omits roles and traits
+  from its assertion and is optional for an existing app.
+* [`required_apps`](https://goteleport.com/docs/enroll-resources/application-access/protect-apps/connecting-apps/)
+  uses the Dex **app name**. Launching OpenBao from the Teleport web UI
+  then requests a Dex session as well. Grant the intended users access
+  to both apps through Teleport RBAC. Users still select OIDC in OpenBao.
+
+### Validate and apply
+
+From the App Service host, check the Dex origin without a JWT. Expect
+HTTP 401. A 403 means the application listener rejected the source IP.
+Resolve DNS, certificate or network errors before proceeding.
+
+```sh
+curl --noproxy '*' -sS -o /dev/null -w '%{http_code}\n' https://dex-origin.example.com:8443/auth
+```
+
+For a systemd-managed Teleport agent, substitute the active path and unit
+name below. Run [Teleport's configuration test](https://goteleport.com/docs/reference/cli/teleport/#teleport-configure)
+on the complete file. Restart the agent only after validation passes.
+Roll out one agent at a time if several publish the apps.
+
+```sh
+config=/etc/teleport.yaml  # Use /etc/teleport.yml if that is your active file.
+sudo teleport configure --test="$config" &&
+  sudo systemctl restart teleport.service &&
+  sudo systemctl status --no-pager teleport.service
+```
+
+For a Kubernetes-managed App Service, roll out its updated configuration
+through the agent's deployment. From a signed-in test user's workstation,
+run `tsh apps ls` or check the Teleport web UI for both apps. If either
+is missing, check the App Service logs and the user's app label permissions
+before proceeding to OpenBao.
+
+### Check the identity mapping
+
+Keep real assertions out of logs and test records. These synthetic claims
+illustrate the default mapping.
+
 ```json
 {"sub":"alice","username":"alice","roles":["openbao-readers","openbao-operators"]}
 ```
-become:
+
+The proxy sends these headers to Dex on the connector callback.
+
 ```text
 X-Remote-User: alice
 X-Remote-User-Id: alice
@@ -464,6 +498,32 @@ The upstream authproxy connector is experimental; its current source
 maps group headers, but the connector overview table has historically
 lagged behind this implementation. Verify groups in a real issued Dex ID
 token and in OpenBao before production rollout. Pin and retest Dex upgrades.
+
+### Transfer the RPM to the OpenBao server
+
+From the repository root with Go 1.27.5 and Mage 1.17.2, run
+`mage release` for all artifacts or `mage release -skipcontainer`
+(equivalently `mage rpm`) for just the RPM.
+Without Mage use `go run github.com/magefile/mage@v1.17.2 rpm`.
+Only the build machine needs Go and access to GitHub and the Go module
+proxy. Keep private configuration outside the checkout.
+
+```sh
+set -e
+mage rpm
+rpm_file=teleport-jwt-proxy-0.4.0-2.el9.x86_64.rpm
+(cd dist && sha256sum -c "$rpm_file.sha256" && cat "$rpm_file.sha256")
+target=your-user@openbao-test.example.com
+stage=$(ssh "$target" 'mktemp -d "$HOME/teleport-install.XXXXXXXX"')
+test -n "$stage"
+printf 'Remote staging directory %s\n' "$stage"
+scp "dist/$rpm_file" "dist/$rpm_file.sha256" "$target:$stage/"
+ssh "$target"
+```
+
+On macOS substitute `shasum -a 256` for `sha256sum`. On the server,
+enter the printed staging directory. If building on the server itself,
+skip the transfer and enter `dist/`.
 
 ## 9. Kubernetes with Helm
 

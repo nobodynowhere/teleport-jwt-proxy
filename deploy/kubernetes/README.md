@@ -75,7 +75,7 @@ To pin a published digest set `image.digest` to the registry's
 
 ## 3. Prepare settings outside the source tree
 
-In the same shell, extract the two example files from the chart. The
+In the same shell, extract the example files from the chart. The
 following commands assume a new dedicated test namespace. Review the
 kubectl context and platform safeguards first.
 
@@ -85,6 +85,10 @@ NS=teleport-dex-test
 WORK=$(mktemp -d)
 tar -xOf "$chart" teleport-jwt-proxy/examples/proxy.yaml > "$WORK/proxy.yaml"
 tar -xOf "$chart" teleport-jwt-proxy/examples/dex.yaml > "$WORK/dex.yaml"
+tar -xzf "$chart" -C "$WORK" --strip-components=1 \
+  teleport-jwt-proxy/README.md teleport-jwt-proxy/examples/teleport-apps.yaml \
+  teleport-jwt-proxy/deploy/systemd/README.md \
+  teleport-jwt-proxy/examples/openbao.md
 printf 'Private working directory %s\n' "$WORK"
 kubectl config current-context
 ```
@@ -100,7 +104,12 @@ kubectl config current-context
   secret and redirects. Configure [PostgreSQL](../../README.md#choose-dex-storage)
   with `verify-full` and put the CA in `$WORK/postgres-ca.pem`.
 * Supply `$WORK/fullchain.pem` and `$WORK/privkey.pem` for both DNS
-  names. Install the CA in the callers' trust stores. Keep credentials
+  names. Follow the [certificate generation steps](../systemd/README.md#generate-and-install-tls-certificates)
+  in `$WORK/deploy/systemd/README.md` on a secure workstation. Replace
+  the lab SANs with the actual origin and issuer names from your proxy YAML
+  (here `dex-origin.example.com` and `dex.example.com`). Use the
+  Kubernetes TLS Secret below in place of the RPM file installation.
+  Ensure the App Service and OpenBao trust the issuing CA. Keep credentials
   and private keys out of Helm values and the public proxy ConfigMap.
 
 ## 4. Install with Helm
@@ -133,7 +142,7 @@ Startup and liveness use the proxy's loopback health endpoint. Readiness
 requires usable JWKS and a TCP connection to Dex. An unavailable database
 can prevent Dex from starting. Readiness alone cannot verify OIDC.
 
-## 5. Route and test
+## 5. Route traffic and update the Teleport App Service
 
 ClusterIP Services need private connectivity from each caller. For
 in-cluster callers use split DNS or pod `hostAliases` to map the origin
@@ -142,6 +151,21 @@ issuer hostname to the backchannel Service IP. For external callers arrange
 private routing or separate source-preserving layer 4 endpoints first.
 Retain TLS end to end. Keep the public issuer identical in Dex, discovery
 and OpenBao. The audience must match the exact Teleport origin URI.
+
+The bridge chart leaves the Teleport agent configuration unchanged.
+Merge `$WORK/examples/teleport-apps.yaml` into the agent's active `teleport.yml`
+or `teleport.yaml` using the [Teleport setup steps](../../README.md#4-publish-teleport-apps)
+in section 4 of `$WORK/README.md`. If the agent is managed by Helm, apply
+the equivalent app settings in that agent's release.
+
+Route the Dex app URI to `dex-application:8443` through the private origin
+hostname covered by the TLS certificate. Keep `rewrite.jwt_claims: roles`
+on Dex and add `dex` to the existing OpenBao app's `required_apps`.
+Only OpenBao should use `dex-backchannel:443`. Verify both apps are
+visible to the test user, then [configure OpenBao OIDC](../../examples/openbao.md)
+using `$WORK/examples/openbao.md`.
+
+## 6. Test the deployment
 
 1. Confirm both Services have a ready endpoint. Check that the only
    listeners reachable via Services are application 8443 and backchannel 443.

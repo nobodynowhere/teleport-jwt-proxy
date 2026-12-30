@@ -1,5 +1,11 @@
 # OpenBao OIDC setup
 
+First publish both apps on the Teleport App Service using
+[`teleport-apps.yaml`](teleport-apps.yaml) as a reference.
+In the active `teleport.yml` or `teleport.yaml`, the Dex app needs
+`rewrite.jwt_claims: roles` and the OpenBao app should include `dex`
+in `required_apps`. Use each app's public hostname in the OIDC settings below.
+
 Run as an authorized OpenBao administrator. Use a new auth mount, or review
 existing mounts/configuration before making changes. These commands assume
 the standard mount `oidc/`. Replace hostnames and policy/role names with

@@ -1,17 +1,22 @@
-# Merge into the existing Teleport App Service configuration.
-# Static apps syntax (not tctl create resource syntax).
+# Static apps for the Teleport App Service's active teleport.yml or teleport.yaml.
+# Merge into app_service.apps. Preserve existing apps, labels and rewrite rules.
+# If OpenBao already exists, add dex to its required_apps instead of duplicating it.
 app_service:
   enabled: yes
   apps:
     - name: dex
+      # Set the JWT proxy's authentication.jwt.audiences to this exact URI.
       uri: https://dex-origin.example.com:8443
+      # The OIDC issuer is https:// followed by this public hostname.
       public_addr: dex.example.com
       rewrite:
         jwt_claims: roles
     - name: openbao
       uri: https://openbao-origin.example.com:8200
       public_addr: bao.example.com
+      # Reference the app name. The user's Teleport roles must allow both apps.
       required_apps:
         - dex
       rewrite:
+        # Optional on OpenBao. Omits roles and traits from its assertion.
         jwt_claims: none

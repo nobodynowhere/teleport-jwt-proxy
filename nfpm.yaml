@@ -47,22 +47,15 @@ contents:
     dst: /etc/dex/config.yaml
     type: config|noreplace
     file_info: {mode: 0640, group: dex}
-  - src: README.md
-    dst: /usr/share/doc/teleport-jwt-proxy/README.md
-  - src: BUILD-TESTS.md
-    dst: /usr/share/doc/teleport-jwt-proxy/BUILD-TESTS.md
-  - src: deploy/kubernetes/README.md
-    dst: /usr/share/doc/teleport-jwt-proxy/deploy/kubernetes/README.md
+  - src: deploy/rpm/teleport-jwt-proxy.8
+    dst: /usr/share/man/man8/teleport-jwt-proxy.8
+    file_info: {mode: 0644}
   - src: deploy/systemd/README.md
-    dst: /usr/share/doc/teleport-jwt-proxy/deploy/systemd/README.md
-  - src: examples/dex.yaml
-    dst: /usr/share/doc/teleport-jwt-proxy/examples/dex.yaml
-  - src: examples/proxy.yaml
-    dst: /usr/share/doc/teleport-jwt-proxy/examples/proxy.yaml
+    dst: /usr/share/doc/teleport-jwt-proxy/README.md
   - src: examples/openbao.md
-    dst: /usr/share/doc/teleport-jwt-proxy/examples/openbao.md
+    dst: /usr/share/doc/teleport-jwt-proxy/openbao.md
   - src: examples/teleport-apps.yaml
-    dst: /usr/share/doc/teleport-jwt-proxy/examples/teleport-apps.yaml
+    dst: /usr/share/doc/teleport-jwt-proxy/teleport-apps.yaml
   - src: THIRD_PARTY_LICENSES/
     dst: /usr/share/licenses/teleport-jwt-proxy/proxy/
     type: tree

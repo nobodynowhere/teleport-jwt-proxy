@@ -1,5 +1,6 @@
 [Unit]
 Description=Teleport JWT to Dex authentication proxy
+Documentation=man:teleport-jwt-proxy(8) file:///usr/share/doc/teleport-jwt-proxy/README.md
 Wants=network-online.target
 After=network-online.target dex.service
 

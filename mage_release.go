@@ -17,7 +17,7 @@ const (
 	craneTool = "github.com/google/go-containerregistry/cmd/crane@v0.20.7"
 	// gcr.io/distroless/static-debian12:nonroot, linux/amd64.
 	imageBase  = "gcr.io/distroless/static-debian12@sha256:52dcfbabb7457ea47c82f6e13af8c8a4a1d9f7b0145142b3ecab20f2b888411d"
-	rpmRelease = "1.el9"
+	rpmRelease = "2.el9"
 )
 
 // Release builds the OL9 RPM and Kubernetes artifacts. Use -skipcontainer to skip the image and Helm chart.
