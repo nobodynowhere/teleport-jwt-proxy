@@ -331,7 +331,8 @@ the private key after installation. Restart the JWT proxy on renewal.
   change. For a dedicated OL9 agent where system-wide trust is approved,
   transfer the verified public CA certificate to that agent and follow
   [Oracle's trust-store procedure](https://docs.oracle.com/en/operating-systems/oracle-linux/certmanage/manually_adding_trusted_certificates.html).
-  Restart the agent when applying step 6. Leave TLS verification enabled.
+  Restart the agent when applying step 6. For initial testing you can skip
+  this trust change and use `insecure_skip_verify` as shown in step 6.
 
   ```sh
   sudo install -o root -g root -m 0644 issuer-ca.pem /etc/pki/ca-trust/source/anchors/jwt-proxy-ca.pem
@@ -406,6 +407,9 @@ changes in the existing `app_service.apps` list.
    the JWT proxy on port 8443 and includes the user's roles in the JWT.
 2. Append `dex` to the existing OpenBao entry's `required_apps` list.
    Keep the existing name, URI, public address, labels and other settings.
+3. For testing, keep `insecure_skip_verify: true` on the `dex` entry so a
+   private CA or certificate name mismatch does not block the login test.
+   If the existing OpenBao entry has the same TLS problem, add it there too.
 
 The complete subsection below assumes OpenBao listens on HTTPS port 8200.
 `openbao.labapps.sub.example.com` is an example for its existing public name.
@@ -417,6 +421,7 @@ app_service:
     - name: dex
       uri: https://bost-vault-01.sub.example.com:8443
       public_addr: dex.labapps.sub.example.com
+      insecure_skip_verify: true  # Testing only. Remove before production.
       rewrite:
         jwt_claims: roles
 
@@ -427,6 +432,12 @@ app_service:
         - dex
 ```
 
+**Before production**, remove `insecure_skip_verify` and have the App Service
+trust the issuing CA ([Configure client trust](#d-configure-client-trust)).
+While it is set, Teleport does not check which server receives the user's
+signed assertion. It affects only the App Service connection to that app.
+OpenBao still verifies the certificate on 443.
+
 When a user launches OpenBao from the Teleport web UI, Teleport also
 requests a session for the app named `dex`. The user must have access
 to both apps. Make sure Teleport RBAC allows the intended users to reach
@@ -436,8 +447,9 @@ each app. The RPM also includes a generic static example in
 ### Validate the App Service configuration
 
 From the App Service host, expect HTTP 401 from the origin without a
-Teleport assertion. A 403 suggests a source CIDR mismatch. Resolve any
-TLS errors before continuing.
+Teleport assertion. A 403 suggests a source CIDR mismatch. If you set
+`insecure_skip_verify` for testing, add `-k` to this command to match.
+Otherwise resolve any TLS errors before continuing.
 
 ```sh
 curl --noproxy '*' -sS -o /dev/null -w '%{http_code}\n' https://bost-vault-01.sub.example.com:8443/auth
