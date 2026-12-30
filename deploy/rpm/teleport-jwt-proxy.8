@@ -1,0 +1,133 @@
+.TH TELEPORT-JWT-PROXY 8 "December 30, 2026" "Teleport JWT Proxy" "System Administration"
+.SH NAME
+teleport\-jwt\-proxy \- authenticate Teleport application requests for Dex
+.SH SYNOPSIS
+.B teleport\-jwt\-proxy
+.RB [ \-config
+.IR file ]
+.RB [ \-check\-config ]
+.br
+.B teleport\-jwt\-proxy
+.RB [ \-config
+.IR file ]
+.BR \-probe=healthz " | " \-probe=readyz
+.br
+.B teleport\-jwt\-proxy \-version
+.SH DESCRIPTION
+.B teleport\-jwt\-proxy
+verifies the Teleport\-Jwt\-Assertion header against the configured
+Teleport signing keys, issuer, audience and token lifetime.
+On the Dex connector callback it converts verified username, subject
+and role claims into trusted identity headers.
+Dex issues OpenID Connect tokens to OpenBao.
+.PP
+The RPM installs two systemd services.
+Neither starts automatically on first installation.
+For certificate generation, database setup and a complete configuration
+example, read
+.IR /usr/share/doc/teleport\-jwt\-proxy/README.md .
+.SH OPTIONS
+.TP
+.BI \-config " file"
+Read the specified YAML file.
+The default is
+.IR /etc/teleport\-jwt\-proxy/config.yaml .
+.TP
+.B \-check\-config
+Validate the proxy configuration, load the TLS key pairs and check
+configured CA files, then exit.
+This does not contact upstream services, bind sockets or verify DNS names.
+.TP
+.B \-probe=healthz
+Check the running proxy's loopback liveness endpoint and exit.
+.TP
+.B \-probe=readyz
+Check readiness and exit.
+The proxy needs usable Teleport signing keys and a TCP connection to Dex.
+A successful check does not establish that a user can sign in.
+.TP
+.B \-version
+Print the proxy version, Go version and target platform without loading
+a configuration file.
+.SH LISTENERS
+The following ports apply to the supplied configuration.
+.TP
+.B 8443/tcp (HTTPS)
+Allow the Teleport App Service peers.
+The configured JWT audience must match the Dex application's origin URI,
+including the port.
+.TP
+.B 443/tcp (HTTPS)
+Restrict this backchannel to OpenBao.
+It permits discovery, key retrieval, token exchange and optionally userinfo.
+For a single host, bind to 127.0.0.1 and allow 127.0.0.1/32.
+Keep the same public Dex issuer URL in OpenBao and Dex.
+Resolve that name locally to the backchannel on the OpenBao host.
+.TP
+.B 5556/tcp (HTTP)
+Dex trusts identity headers on this port.
+Bind Dex to loopback and restrict connections to the proxy service UID
+before starting Dex.
+Other local users must be unable to reach this port.
+.TP
+.B 9091/tcp (HTTP)
+Loopback monitoring for /healthz, /readyz and, when enabled, /metrics.
+.SH EXAMPLES
+After configuring TLS, network restrictions and storage,
+check the configuration as the service user and start both units.
+.PP
+.nf
+sudo \-u teleport\-jwt\-proxy teleport\-jwt\-proxy \-check\-config
+sudo systemctl start dex.service
+sudo systemctl start teleport\-jwt\-proxy.service
+sudo \-u teleport\-jwt\-proxy teleport\-jwt\-proxy \-probe=readyz
+.fi
+.PP
+Inspect both service logs.
+.PP
+.nf
+sudo journalctl \-u dex \-u teleport\-jwt\-proxy \-n 100
+.fi
+.PP
+After a configuration change or certificate renewal, repeat the
+configuration check and restart the affected service.
+.SH DIAGNOSTICS
+.TP
+.B HTTP 401 on the application listener
+Check for a missing or invalid assertion.
+Verify the Teleport cluster name, origin URI and system clock.
+.TP
+.B HTTP 403
+Check the actual TCP peer against the listener's allowed CIDRs.
+On the callback, also check the required claims and role filters.
+.TP
+.B HTTP 404 on the backchannel
+Browser routes such as /auth are intentionally unavailable here.
+Check the issuer's DNS resolution on the client.
+.TP
+.B HTTP 503
+Check the Teleport key endpoint and CA trust.
+For a failed readiness check, also verify that Dex is listening.
+.SH FILES
+.TP
+.I /etc/teleport\-jwt\-proxy/config.yaml
+Proxy listeners, JWT validation, header mappings and monitoring.
+.TP
+.I /etc/teleport\-jwt\-proxy/tls/
+Default location for fullchain.pem and privkey.pem.
+.TP
+.I /etc/dex/config.yaml
+Dex issuer, storage, connector and client credentials.
+Restrict access to root and the Dex service group.
+.TP
+.I /usr/share/doc/teleport\-jwt\-proxy/
+The installation guide README.md, Teleport example teleport\-apps.yaml
+and OpenBao instructions openbao.md.
+.SH EXIT STATUS
+Zero on success, including an orderly shutdown.
+One on configuration, probe or service failure.
+Two on invalid command-line syntax.
+.SH SEE ALSO
+.BR systemctl (1),
+.BR journalctl (1),
+.BR systemd.service (5)
