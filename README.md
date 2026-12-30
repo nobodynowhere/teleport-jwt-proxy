@@ -414,6 +414,7 @@ mage -l
 | `mage rpm` | Verify and build the single OL9 RPM |
 | `mage helm` | Verify and build the chart and Linux AMD64 image archive |
 | `mage release` | Verify and compile once, package both formats and generate checksums |
+| `mage release -skipcontainer` | Build the RPM and checksum only, equivalent to `mage rpm` |
 | `mage clean` | Remove build and release outputs |
 
 Dex stays in a separate upstream Go module; no Dex dependencies are added to
@@ -439,9 +440,21 @@ mage release
 (cd dist && sha256sum -c teleport-jwt-proxy-0.4.0*.sha256)
 ```
 
-On macOS substitute `shasum -a 256` for `sha256sum`. On Linux AMD64
-check both versions with `./bin/teleport-jwt-proxy --version` and
-`./bin/dex version`. See [release verification](BUILD-TESTS.md).
+On macOS substitute `shasum -a 256` for `sha256sum`. To skip Helm and
+the container build, run `mage release -skipcontainer`. This leaves
+existing charts and images in `dist/` untouched.
+
+On Linux AMD64 check Dex with `./bin/dex version`. The proxy accepts
+both `-version` and `--version` without a configuration file.
+
+```text
+$ ./bin/teleport-jwt-proxy -version
+teleport-jwt-proxy Version: v0.4.0
+Go Version: go1.27.5
+Go OS/ARch:  linux amd64
+```
+
+See [release verification](BUILD-TESTS.md).
 
 Unit tests use
 locally generated signing keys, TLS JWKS, and a simulated Dex upstream

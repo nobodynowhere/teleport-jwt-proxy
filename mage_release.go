@@ -20,8 +20,13 @@ const (
 	rpmRelease = "1.el9"
 )
 
-// Release verifies and builds both binaries once, then packages OL9 and Kubernetes artifacts.
-func Release() error { return publish(packageRPM, packageHelm) }
+// Release builds the OL9 RPM and Kubernetes artifacts. Use -skipcontainer to skip the image and Helm chart.
+func Release(skipContainer *bool) error {
+	if skipContainer != nil && *skipContainer {
+		return RPM()
+	}
+	return publish(packageRPM, packageHelm)
+}
 
 // RPM builds a single Oracle Linux 9 RPM with the proxy and pinned Dex.
 func RPM() error { return publish(packageRPM) }

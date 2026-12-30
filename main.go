@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"runtime"
 	"strings"
 	"syscall"
 
@@ -15,14 +16,22 @@ import (
 
 var version = "dev"
 
+func versionInfo(v string) string {
+	if v != "dev" && !strings.HasPrefix(v, "v") {
+		v = "v" + v
+	}
+	return fmt.Sprintf("teleport-jwt-proxy Version: %s\nGo Version: %s\nGo OS/ARch:  %s %s",
+		v, runtime.Version(), runtime.GOOS, runtime.GOARCH)
+}
+
 func main() {
 	config := flag.String("config", "/etc/teleport-jwt-proxy/config.yaml", "configuration file")
 	check := flag.Bool("check-config", false, "validate configuration and TLS/CA files without starting listeners")
 	probe := flag.String("probe", "", "check healthz or readyz on the configured loopback monitoring listener and exit")
-	showVersion := flag.Bool("version", false, "print version")
+	showVersion := flag.Bool("version", false, "print proxy version, Go version and target platform")
 	flag.Parse()
 	if *showVersion {
-		fmt.Println(version)
+		fmt.Println(versionInfo(version))
 		return
 	}
 	c, e := bridge.LoadConfig(*config)

@@ -7,7 +7,8 @@ services. It leaves OpenBao's listener, data and service unchanged.
 ## 1. Build and transfer
 
 From the repository root with Go 1.27.5 and Mage 1.17.2, run
-`mage release` for all artifacts or `mage rpm` for just the RPM.
+`mage release` for all artifacts or `mage release -skipcontainer`
+(equivalently `mage rpm`) for just the RPM.
 Without Mage use `go run github.com/magefile/mage@v1.17.2 rpm`.
 Only the build machine needs Go and access to GitHub and the Go module
 proxy. Keep private configuration outside the checkout.
