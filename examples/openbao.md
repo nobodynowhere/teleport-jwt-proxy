@@ -145,6 +145,46 @@ versions.
 
 Repeat for each role with a new group.
 
+### Show groups and entities in the UI
+
+The UI hides pages that your policies do not allow. If **Access** does not show
+**Groups** and **Entities**, the policy needs read and list on the identity
+paths. `bao policy write` replaces the whole policy, so save the current one
+and add to it.
+
+```bash
+bao policy read admin-policy > admin-policy.hcl
+
+cat >> admin-policy.hcl <<'POLICY'
+
+# View groups, entities and their aliases.
+path "identity/group/*" {
+  capabilities = ["read", "list"]
+}
+path "identity/group-alias/*" {
+  capabilities = ["read", "list"]
+}
+path "identity/entity/*" {
+  capabilities = ["read", "list"]
+}
+path "identity/entity-alias/*" {
+  capabilities = ["read", "list"]
+}
+POLICY
+```
+
+Check `admin-policy.hcl`. If it already had any of these paths, keep one block
+for each. Then save the policy.
+
+```bash
+bao policy write admin-policy admin-policy.hcl
+```
+
+Sign out of the UI and sign in again. These paths allow viewing only. Creating
+groups and aliases in the UI also needs `create` and `update` on
+`identity/group`, `identity/group/*`, `identity/group-alias` and
+`identity/group-alias/*`.
+
 ### Remove a mapping
 
 Delete that role's group, for example
