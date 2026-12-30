@@ -24,6 +24,11 @@ endpoint over HTTPS and from Dex to PostgreSQL, normally on TCP 5432.
 Identify the Teleport cluster name and the actual source IPs seen by
 the proxy. Keep existing OpenBao login methods available during testing.
 
+This guide assumes a working Teleport cluster that already publishes apps
+under `*.labapps.sub.example.com`, with DNS and a trusted certificate that
+cover the new `dex` name. It makes no changes to the Teleport Proxy Service.
+The only Teleport change is on the App Service in step 6.
+
 ## 2. Check existing services
 
 ```sh
@@ -221,64 +226,15 @@ and keep SELinux enforcing. Verify access after startup in step 5.
 
 ### Generate and install TLS certificates
 
-Two servers answer for the same public name. Each keeps its own private
-key. The JWT proxy can use one certificate for both of its listeners.
+These steps create the JWT proxy's own certificate. One certificate covers
+both of its listeners.
 
 | Connection | TLS terminates at | DNS name the client verifies |
 |---|---|---|
-| Browser → Teleport, port 443 | Teleport Proxy or its load balancer | `dex.labapps.sub.example.com` |
 | Teleport App Service → JWT proxy, port 8443 | `bost-vault-01` | `bost-vault-01.sub.example.com` |
 | OpenBao → JWT proxy, port 443 via loopback | `bost-vault-01` | `dex.labapps.sub.example.com` |
 
-#### A. Check the public Teleport certificate
-
-Run this from a workstation that resolves the Dex name to Teleport.
-The OpenBao host has a loopback override and would check the other server.
-
-```sh
-openssl s_client -connect dex.labapps.sub.example.com:443 \
-  -servername dex.labapps.sub.example.com \
-  -verify_hostname dex.labapps.sub.example.com -verify_return_error </dev/null
-```
-
-Look for `Verify return code: 0 (ok)`. An existing trusted
-`*.labapps.sub.example.com` certificate covers this app. If verification
-succeeds, continue with B. If it fails, check DNS, expiry, issuer trust and
-the certificate names before requesting a new certificate.
-
-If the name is missing, use the [existing Teleport certificate manager](https://goteleport.com/docs/enroll-resources/application-access/protect-apps/connecting-apps/)
-to add coverage. For manually managed TLS on the Teleport Proxy, create
-a separate key and request for the new app in a fresh private directory
-on that server. Submit only the CSR to a CA trusted by browser clients.
-
-```sh
-umask 077
-openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:3072 -out dex-app.key
-openssl req -new -sha256 -key dex-app.key -out dex-app.csr \
-  -subj '/CN=dex.labapps.sub.example.com' \
-  -addext 'subjectAltName=DNS:dex.labapps.sub.example.com'
-```
-
-Install the returned leaf followed by its intermediate certificates as
-`dex-app-fullchain.pem`. For a self-hosted Teleport Proxy that already uses
-[manual HTTPS keypairs](https://goteleport.com/docs/reference/deployment/config/),
-append the pair to the existing `proxy_service.https_keypairs` list.
-Keep the other keypairs and leave the main Teleport hostname covered.
-The paths below assume a protected directory readable by that service.
-
-```yaml
-proxy_service:
-  https_keypairs:
-    - key_file: /etc/teleport/tls/dex-app.key
-      cert_file: /etc/teleport/tls/dex-app-fullchain.pem
-```
-
-Validate and reload the TLS terminator using its normal rollout procedure,
-then repeat the workstation check. If a load balancer terminates TLS,
-manage the certificate there. Leave the Teleport App Service's
-`app_service.apps` settings for step 6.
-
-#### B. Generate the JWT proxy key and certificate request
+#### A. Generate the JWT proxy key and certificate request
 
 On `bost-vault-01.sub.example.com`, run the following as the installation
 operator. Keep the private working directory outside the checkout. Save
@@ -312,9 +268,9 @@ cat server.pem intermediates.pem > fullchain.pem
 ```
 
 If the root directly signed the leaf, use `cp server.pem fullchain.pem`.
-With a CA-issued certificate, skip to D.
+With a CA-issued certificate, skip to C.
 
-#### C. Optional isolated lab CA
+#### B. Optional isolated lab CA
 
 If you have no internal CA for the test, use a separate, protected lab
 signing machine. Transfer the CSR there, inspect it, and run these
@@ -344,7 +300,7 @@ Keep `lab-ca.key` on the signing machine. Return only `server.pem` and
 CA fingerprint through a trusted channel. Run `cp server.pem fullchain.pem`
 there. Remove lab trust when testing ends.
 
-#### D. Verify and install the JWT proxy certificate
+#### C. Verify and install the JWT proxy certificate
 
 Back in the private working directory on `bost-vault-01`, confirm the
 issued certificate lists **both** DNS names under Subject Alternative Name.
@@ -368,7 +324,7 @@ The RPM creates `$tls_dir`. Both listener sections in the supplied proxy
 YAML already point to these files. Secure or remove the staging copy of
 the private key after installation. Restart the JWT proxy on renewal.
 
-#### E. Configure client trust
+#### D. Configure client trust
 
 * **Teleport App Service on 8443.** Its process must trust the CA that
   signed `server.pem`. If the CA is already trusted, skip the trust-store
@@ -398,15 +354,34 @@ sudo -u teleport-jwt-proxy /usr/bin/teleport-jwt-proxy --check-config
 sudo systemctl start dex.service
 sudo systemctl start teleport-jwt-proxy.service
 sudo systemctl status --no-pager dex.service teleport-jwt-proxy.service
-curl --noproxy '*' -fsS http://127.0.0.1:9091/readyz
-curl --noproxy '*' -fsS https://dex.labapps.sub.example.com/.well-known/openid-configuration
-curl --noproxy '*' -sS -o /dev/null -w '%{http_code}\n' https://dex.labapps.sub.example.com/auth
 ```
 
-Use the real issuer hostname. Provide `--cacert /path/to/issuer-ca.pem`
-if the issuing CA is private and absent from the system trust store.
-Expect `ready`, discovery JSON with the correct issuer, and HTTP 404 for
-the browser authorization route. If a check fails, inspect
+Run these checks **on the OpenBao host**, where step 4 points the issuer
+name at the local backchannel. Use the real issuer hostname. Add
+`--cacert /path/to/issuer-ca.pem` to the HTTPS checks if the issuing CA is
+private and absent from the system trust store.
+
+1. Readiness. Expect `ready`.
+
+   ```sh
+   curl --noproxy '*' -fsS http://127.0.0.1:9091/readyz
+   ```
+
+2. OIDC discovery. Expect JSON with the correct `issuer`.
+
+   ```sh
+   curl --noproxy '*' -fsS https://dex.labapps.sub.example.com/.well-known/openid-configuration
+   ```
+
+3. Browser login route. **Expect `404`. This is a pass.** The backchannel
+   serves only the endpoints OpenBao needs and refuses `/auth`. Browsers
+   reach `/auth` through Teleport and port 8443, which step 6 sets up.
+
+   ```sh
+   curl --noproxy '*' -sS -o /dev/null -w '%{http_code}\n' https://dex.labapps.sub.example.com/auth
+   ```
+
+If a check fails, inspect
 `sudo journalctl -u dex -u teleport-jwt-proxy -n 100 --no-pager`.
 A startup migration failure requires checking the database permissions,
 credentials and CA. Readiness alone cannot validate a full login.
