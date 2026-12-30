@@ -1,0 +1,43 @@
+# Example for a dedicated Dex instance. Replace values before starting.
+issuer: https://dex.example.com
+storage:
+  type: postgres
+  config:
+    host: postgres.example.com
+    port: 5432
+    database: dex
+    user: dex
+    password: REPLACE_WITH_DEDICATED_DATABASE_PASSWORD
+    ssl:
+      mode: verify-full
+      caFile: /etc/dex/postgres-ca.pem
+web:
+  http: 127.0.0.1:5556
+oauth2:
+  grantTypes: ["authorization_code"]
+  responseTypes: ["code"]
+  skipApprovalScreen: true
+  alwaysShowLoginScreen: false
+enablePasswordDB: false
+connectors:
+  - type: authproxy
+    id: teleport
+    name: Teleport
+    config:
+      userHeader: X-Remote-User
+      userIDHeader: X-Remote-User-Id
+      userNameHeader: X-Remote-User
+      groupHeader: X-Remote-Group
+      groupHeaderSeparator: ","
+staticClients:
+  - id: openbao
+    name: OpenBao
+    secret: REPLACE_WITH_RANDOM_CLIENT_SECRET
+    redirectURIs:
+      - https://bao.example.com/ui/vault/auth/oidc/oidc/callback
+      - http://localhost:8250/oidc/callback
+expiry:
+  idTokens: 5m
+logger:
+  level: info
+  format: json

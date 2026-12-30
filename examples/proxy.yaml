@@ -1,0 +1,63 @@
+version: 1
+public_issuer: https://dex.example.com
+upstream:
+  url: http://127.0.0.1:5556
+
+listeners:
+  application:
+    address: 0.0.0.0:8443
+    # TCP peer(s) of the Teleport App Service. Replace these examples.
+    # An empty list allows any network peer with a valid assertion.
+    allowed_cidrs: ["10.10.10.20/32"]
+    tls:
+      cert_file: /etc/teleport-jwt-proxy/tls/fullchain.pem
+      key_file: /etc/teleport-jwt-proxy/tls/privkey.pem
+  backchannel:
+    address: 0.0.0.0:443
+    # Actual OpenBao server or egress TCP peer(s), not browser addresses.
+    allowed_cidrs: ["10.10.10.30/32"]
+    allow_userinfo: false
+    tls:
+      cert_file: /etc/teleport-jwt-proxy/tls/fullchain.pem
+      key_file: /etc/teleport-jwt-proxy/tls/privkey.pem
+
+authentication:
+  jwt:
+    header: Teleport-Jwt-Assertion
+    # Teleport cluster name, not the Dex issuer URL. Confirm actual signed iss.
+    issuer: teleport.example.com
+    audiences: ["https://dex-origin.example.com:8443"]
+    jwks_url: https://teleport.example.com/.well-known/jwks.json
+    # Optional internal CA bundle; omit to use the system trust store.
+    # ca_file: /etc/teleport-jwt-proxy/teleport-ca.pem
+    allowed_algorithms: ["RS256"]
+    clock_skew: 30s
+    refresh_interval: 5m
+    max_key_age: 30m
+    fetch_timeout: 5s
+    unknown_kid_refresh_interval: 10s
+
+headers:
+  inject_paths: ["/callback/teleport"]
+  mappings:
+    - name: X-Remote-User
+      claim: username
+      required: true
+    - name: X-Remote-User-Id
+      claim: sub
+      required: true
+    - name: X-Remote-Group
+      claim: roles
+      required: true
+      separator: ","
+      # Optional: limit or rename roles before Dex sees them. Example:
+      # allowed_values: ["openbao-readers", "openbao-operators"]
+      # rename:
+      #   openbao-readers: bao-readers
+
+logging:
+  level: info
+  format: json
+metrics:
+  enabled: true
+  address: 127.0.0.1:9091

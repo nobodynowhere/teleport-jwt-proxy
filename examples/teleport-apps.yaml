@@ -1,0 +1,17 @@
+# Merge into the existing Teleport App Service configuration.
+# Static apps syntax (not tctl create resource syntax).
+app_service:
+  enabled: yes
+  apps:
+    - name: dex
+      uri: https://dex-origin.example.com:8443
+      public_addr: dex.example.com
+      rewrite:
+        jwt_claims: roles
+    - name: openbao
+      uri: https://openbao-origin.example.com:8200
+      public_addr: bao.example.com
+      required_apps:
+        - dex
+      rewrite:
+        jwt_claims: none
