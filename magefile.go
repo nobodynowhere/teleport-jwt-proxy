@@ -18,7 +18,7 @@ import (
 
 const (
 	application     = "teleport-jwt-proxy"
-	releaseVersion  = "0.2.0"
+	releaseVersion  = "0.3.0"
 	targetToolchain = "go1.27.5"
 )
 
@@ -31,6 +31,9 @@ func Build() error {
 
 // BuildLinux compiles the statically linked Linux AMD64 distribution binary.
 func BuildLinux() error {
+	if err := invalidateReleaseChecksums(); err != nil {
+		return err
+	}
 	return build("linux", "amd64", filepath.Join("bin", application))
 }
 
@@ -54,7 +57,7 @@ func Fmt() error {
 	if err := runGo(nil, "fmt", "./..."); err != nil {
 		return err
 	}
-	return runGo(nil, "fmt", "magefile.go")
+	return runGo(nil, "fmt", "magefile.go", "mage_dex.go")
 }
 
 // Verify checks dependency integrity, runs tests, and runs static analysis.
@@ -69,12 +72,18 @@ func Verify() error {
 }
 
 // Release verifies the project and generates the Linux AMD64 binary, checksum,
-// and distributable tar.gz archive in dist/. Native build outputs are excluded.
+// and distributable tar.gz archive with Dex in dist/. Native builds are excluded.
 func Release() error {
 	if err := Verify(); err != nil {
 		return err
 	}
 	if err := BuildLinux(); err != nil {
+		return err
+	}
+	if err := BuildDex(); err != nil {
+		return err
+	}
+	if err := releaseChecksums(); err != nil {
 		return err
 	}
 	name := application + "-v" + releaseVersion + "-linux-amd64.tar.gz"
@@ -83,9 +92,9 @@ func Release() error {
 	}
 	output := filepath.Join("dist", name)
 	entries := []string{
-		"main.go", "magefile.go", "go.mod", "go.sum", "README.md", "BUILD-TESTS.md",
+		"main.go", "magefile.go", "mage_dex.go", "go.mod", "go.sum", "README.md", "BUILD-TESTS.md",
 		".gitignore", "Dockerfile", "internal", "examples", "deploy", "scripts", "THIRD_PARTY_LICENSES",
-		filepath.Join("bin", application), filepath.Join("bin", "SHA256SUMS"),
+		filepath.Join("bin", application), filepath.Join("bin", "dex"), filepath.Join("bin", "SHA256SUMS"), filepath.Join("bin", "dex-licenses"),
 	}
 	if err := archive(output, entries); err != nil {
 		return err
@@ -122,7 +131,11 @@ func build(goos, goarch, output string) error {
 		"-ldflags", "-s -w -X main.version="+releaseVersion, "-o", output, "."); err != nil {
 		return err
 	}
-	if err := writeChecksum(output, filepath.Join(filepath.Dir(output), "SHA256SUMS")); err != nil {
+	checksumName := "SHA256SUMS"
+	if filepath.Dir(output) == "bin" {
+		checksumName = application + ".sha256"
+	}
+	if err := writeChecksum(output, filepath.Join(filepath.Dir(output), checksumName)); err != nil {
 		return err
 	}
 	fmt.Printf("Built %s (%s/%s, %s)\n", output, goos, goarch, targetToolchain)
@@ -130,9 +143,19 @@ func build(goos, goarch, output string) error {
 }
 
 func runGo(overrides map[string]string, args ...string) error {
-	cmd := exec.Command("go", args...)
+	return runGoIn("", overrides, args...)
+}
+
+func runGoIn(dir string, overrides map[string]string, args ...string) error {
+	cmd := goCommand(dir, overrides, args...)
 	cmd.Stdout, cmd.Stderr, cmd.Stdin = os.Stdout, os.Stderr, os.Stdin
-	env := map[string]string{"GOTOOLCHAIN": targetToolchain, "GOFLAGS": "-buildvcs=false"}
+	return cmd.Run()
+}
+
+func goCommand(dir string, overrides map[string]string, args ...string) *exec.Cmd {
+	cmd := exec.Command("go", args...)
+	cmd.Dir = dir
+	env := map[string]string{"GOTOOLCHAIN": targetToolchain, "GOFLAGS": "-buildvcs=false", "GOWORK": "off"}
 	for k, v := range overrides {
 		env[k] = v
 	}
@@ -145,7 +168,7 @@ func runGo(overrides map[string]string, args ...string) error {
 	for k, v := range env {
 		cmd.Env = append(cmd.Env, k+"="+v)
 	}
-	return cmd.Run()
+	return cmd
 }
 
 func writeChecksum(path, checksumPath string) error {

@@ -1,14 +1,14 @@
-# Teleport JWT Proxy — v0.2.0
+# Teleport JWT Proxy — v0.3.0
 
 A small standalone Go service that turns verified Teleport Application Access
 assertions into trusted identity headers for upstream Dex's `authproxy`
 connector. Dex remains the OpenID Connect (OIDC) provider; OpenBao remains a
 normal OIDC client. No OpenBao or Dex fork is required.
 
-**Target:** Linux AMD64, native systemd first. The included binary is statically
-linked and does not require Go on the destination host. The bundled artifacts
+**Target:** Linux AMD64, native systemd first. The included proxy and Dex binaries are statically
+linked and do not require Go on the destination host. The bundled artifacts
 are a working implementation plus deployment examples, not a certified
-production integration. Dex, Teleport and OpenBao are separate dependencies.
+production integration. Dex v2.46.1 is bundled as a separate upstream binary. Teleport, OpenBao, and PostgreSQL remain separate dependencies.
 
 ## Architecture
 
@@ -64,9 +64,12 @@ before forwarding. The proxy injects mapped headers only on
 
 ```text
 bin/teleport-jwt-proxy         # precompiled Linux AMD64
-bin/SHA256SUMS
+bin/dex                       # upstream Dex v2.46.1, Linux AMD64
+bin/SHA256SUMS                 # checksums for both release binaries
+bin/dex-licenses/              # Dex and linked dependency license notices
 main.go                       # Go CLI entry point (root package)
 magefile.go                   # Mage build / verification / release targets
+mage_dex.go                    # pinned Dex source download and build
 internal/bridge/              # config, JWT/JWKS, reverse proxy, metrics, tests
 examples/proxy.yaml
 examples/dex.yaml
@@ -127,19 +130,20 @@ cd teleport-jwt-proxy
 sudo ./scripts/install.sh
 ```
 
-This installs the binary into /usr/local/bin, creates dedicated non-login
+This installs both binaries into /usr/local/bin, creates dedicated non-login
 users, places root-owned example configs and units, and reloads systemd.
 Existing configs and unit files are kept. It does not start anything, edit
-firewall rules, touch hosts files or install Dex itself.
+firewall rules or touch hosts files. No Go, Mage, internet access, or extra
+Dex web assets are needed on the destination server; PostgreSQL and TLS
+still need to be configured. Review existing Dex database migrations before
+replacing an already deployed Dex release.
 
-Install a supported, pinned, official Dex Linux AMD64 build into
-`/usr/local/bin/dex` (and its web assets if required by your distribution).
-See [Dex releases](https://github.com/dexidp/dex/releases) and
-[build documentation](https://dexidp.io/docs/getting-started/). If compiling
-Dex from its official checkout, follow that release's Makefile and web asset
-instructions. Use a version whose authproxy supports user ID and group
-headers. Do not assume that carrier distributions ship a recent release.
-The proxy is not a Dex plugin; no plugin ABI or rebuild is needed.
+The pinned upstream Dex v2.46.1 build uses Go 1.27.5, Linux AMD64, CGO disabled.
+The release archive contains the original Dex web assets embedded in its
+binary. PostgreSQL remains the supported persistent database for this bundle;
+CGO-dependent SQLite is not supported. See
+[Dex v2.46.1 upstream release](https://github.com/dexidp/dex/releases/tag/v2.46.1).
+No custom Dex connector or source-code modifications are used.
 
 Edit `/etc/dex/config.yaml` and `/etc/teleport-jwt-proxy/config.yaml`. Use
 actual cluster name, audience, names, ports, source IPs and credentials.
@@ -332,7 +336,7 @@ and TLS reduce replay exposure but do not provide single-use semantics.
 
 Go 1.27.5 is the module's minimum version and the exact toolchain selected by
 every Mage target (via `GOTOOLCHAIN=go1.27.5`). Install Go 1.27.5 for the
-development host and install the pinned Mage CLI:
+development host and install the pinned Mage CLI (or use `go run github.com/magefile/mage@v1.17.2 release` without installing Mage):
 
 ```sh
 go version
@@ -344,14 +348,24 @@ mage -l
 | Target | Purpose |
 |---|---|
 | `mage` / `mage build` | Native host build under `bin/GOOS-GOARCH/` |
-| `mage buildLinux` | Static Linux AMD64 binary at `bin/teleport-jwt-proxy` |
+| `mage buildLinux` | Static Linux AMD64 proxy at `bin/teleport-jwt-proxy` |
+| `mage buildDex` | Download and SHA-256-verify pinned Dex source, build `bin/dex` |
 | `mage test` | Unit tests |
 | `mage race` | Race detector (CGO and C compiler required) |
 | `mage vet` | Go static analysis |
 | `mage fmt` | Format Go source, including the Mage file |
 | `mage verify` | Dependency integrity, tests and vet |
-| `mage release` | Verify, build Linux AMD64, write checksums and package in `dist/` |
+| `mage release` | Verify, build both Linux AMD64 binaries, write checksums and package in `dist/` |
 | `mage clean` | Remove build and release outputs |
+
+Dex stays in a separate upstream Go module; no Dex dependencies are added to
+the proxy's go.mod. Mage fetches the versioned source archive from GitHub,
+checks its pinned SHA-256, extracts it into a temporary build directory,
+and builds it with Go 1.27.5 and the upstream go.sum. The build host needs
+access to GitHub and Go's module proxy (or a configured module mirror).
+The proxy and Dex are both pure-Go cross-compiles, so no Linux cross-C
+compiler is needed on macOS. SQLite is not supported in the CGO-disabled
+Dex build.
 
 The native build is deliberately separate from the Linux distribution binary
 to avoid accidentally installing or packaging an ARM64/macOS binary.
@@ -362,9 +376,12 @@ mage race
 mage release
 (cd bin && sha256sum -c SHA256SUMS)
 go version -m bin/teleport-jwt-proxy
+go version -m bin/dex
 ```
 
-On Linux AMD64, you can also run `./bin/teleport-jwt-proxy --version`. The
+On Linux AMD64, you can also run `./bin/teleport-jwt-proxy --version` and
+`./bin/dex version`. Standalone build targets write per-binary checksums;
+`mage release` creates the combined checksum manifest needed by the installer. The
 archive and SHA-256 sidecar are generated under `dist/`. The release follows
 the existing installer and Dockerfile paths. The Go runtime version is
 embedded in the binary, along with the application release version.

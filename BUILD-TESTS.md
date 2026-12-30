@@ -1,30 +1,28 @@
 # Build and verification record
 
-Release 0.2.0; target Linux AMD64 (CGO disabled).
-The module requires Go 1.27.5; Mage commands set GOTOOLCHAIN=go1.27.5.
-Mage CLI version used: v1.17.2.
+Release 0.3.0: root Go entry point, Mage, Linux AMD64, CGO disabled.
+Pinned Go 1.27.5 toolchain, Mage CLI v1.17.2, and upstream Dex v2.46.1.
+The proxy authentication code is unchanged.
 
-This release changes the build workflow and source layout only. The original
-main package has moved to the root, with no application logic changes;
-the internal packages, deployment configuration and installer are unchanged.
+Build/verification commands:
+- `mage fmt`, `mage verify` (module verification, tests, vet)
+- `mage buildDex` (pinned upstream source hash, Go module checksum verification, static cross-compile)
+- `mage release` (build both binaries and combined SHA-256 manifest)
+- `go version -m bin/teleport-jwt-proxy`, `go version -m bin/dex`
+- `bin/teleport-jwt-proxy --version`, `bin/dex version` on Linux AMD64
 
-Verification commands:
-- `mage fmt`
-- `mage verify` (module integrity, unit/HTTP-handler tests and vet).
-- `mage race` (native race detector).
-- `mage build` (native build).
-- `mage buildLinux` (static Linux AMD64 build).
-- `mage release` (verified build, package and SHA-256).
-- `go version -m bin/teleport-jwt-proxy` (compiler version and build settings).
-- `bin/teleport-jwt-proxy --version` (application version).
+The Dex distribution embeds the upstream web assets. The configuration uses PostgreSQL;
+CGO-dependent SQLite is not supported. Live Teleport/Dex/OpenBao interoperability,
+systemd installation on the user's host, and native macOS builds have not been tested.
 
-The tests exercise real signed RSA and ECDSA JWTs, local HTTPS JWKS,
-and a simulated Dex upstream. Systemd installation on the user's host,
-live Teleport/Dex/OpenBao interoperability, native macOS execution,
-and building/running a Kubernetes sidecar remain untested.
+A local Dex v2.46.1 build (Go 1.27.5, Linux AMD64, CGO disabled) completed successfully.
+A standalone Dex smoke test used temporary in-memory storage and the provided authproxy
+configuration to perform a PKCE authorization-code grant. Discovery worked, the code
+exchange succeeded, and the issued ID token contained the expected two group names and
+preferred username. This did not exercise Teleport, the JWT proxy, OpenBao, or PostgreSQL.
 
-Observed result: formatting, dependency verification, tests, vet, race,
-native build (Linux AMD64), and Linux distribution build all passed.
-The release binary reports v0.2.0 and its embedded toolchain is go1.27.5,
-GOOS=linux, GOARCH=amd64, CGO_ENABLED=0. Configuration validation with a
-temporary TLS certificate and installer syntax verification also passed.
+Mage formatting, proxy dependency verification, unit tests, and vet passed.
+The new Mage BuildDex target downloaded and verified the source archive, built Dex,
+verified Go module integrity, collected dependency license notices, and generated a
+matching binary checksum. The resulting binary reported Dex v2.46.1, go1.27.5,
+linux amd64, and was identified as statically linked.
