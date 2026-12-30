@@ -1,0 +1,9 @@
+**
+!bin/
+bin/*
+!bin/teleport-jwt-proxy
+!bin/dex
+!bin/dex-licenses/
+!bin/dex-licenses/**
+!THIRD_PARTY_LICENSES/
+!THIRD_PARTY_LICENSES/**

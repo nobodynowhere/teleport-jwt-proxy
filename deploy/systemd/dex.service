@@ -8,7 +8,7 @@ Type=simple
 User=dex
 Group=dex
 Environment=DEX_SESSIONS_ENABLED=false
-ExecStart=/usr/local/bin/dex serve /etc/dex/config.yaml
+ExecStart=/usr/bin/dex serve /etc/dex/config.yaml
 WorkingDirectory=/var/lib/dex
 StateDirectory=dex
 Restart=on-failure

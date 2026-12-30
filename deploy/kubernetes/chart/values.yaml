@@ -1,0 +1,17 @@
+image:
+  repository: ""
+  # Defaults to the chart's appVersion. A digest takes precedence over the tag.
+  tag: ""
+  digest: ""
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+# Supply the non-secret proxy YAML via --set-file proxyConfig=/path/to/proxy.yaml.
+proxyConfig: ""
+teleportCA: ""
+tlsSecret: teleport-jwt-proxy-tls
+dexSecret: dex-config
+mountPostgresCA: true
+# Optional NetworkPolicy peer lists for pod/namespace selectors. By default
+# each policy uses the corresponding listener's allowed_cidrs.
+applicationPeers: []
+backchannelPeers: []

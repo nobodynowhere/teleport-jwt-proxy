@@ -1,0 +1,18 @@
+{{- $config := fromYaml (required "supply --set-file proxyConfig=proxy.yaml" .Values.proxyConfig) -}}
+{{- if $config.Error }}{{ fail $config.Error }}{{ end -}}
+{{- $_ := set $config.listeners.application "address" "0.0.0.0:8443" -}}
+{{- $_ := set $config.listeners.backchannel "address" "0.0.0.0:8444" -}}
+{{- if .Values.teleportCA -}}
+{{- $_ := set $config.authentication.jwt "ca_file" "/etc/teleport-jwt-proxy/teleport-ca.pem" -}}
+{{- end -}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Release.Name }}-proxy
+data:
+  config.yaml: |
+    {{- toYaml $config | nindent 4 }}
+  {{- with .Values.teleportCA }}
+  teleport-ca.pem: |
+    {{- . | nindent 4 }}
+  {{- end }}

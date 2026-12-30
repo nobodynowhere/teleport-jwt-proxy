@@ -1,0 +1,7 @@
+apiVersion: v2
+name: teleport-jwt-proxy
+description: Teleport JWT proxy and Dex for OpenBao OIDC authentication
+type: application
+version: 0.4.0
+appVersion: "0.4.0"
+kubeVersion: ">=1.33.0-0"

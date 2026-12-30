@@ -1,7 +1,9 @@
-# Optional secondary deployment: build from the Linux AMD64 release bundle (or run mage buildLinux).
-# Pin the base image digest in your production build pipeline.
-FROM gcr.io/distroless/static-debian12:nonroot
-COPY bin/teleport-jwt-proxy /usr/local/bin/teleport-jwt-proxy
+# Optional equivalent local image after mage buildLinux and mage buildDex.
+# mage release builds the archive without a running container engine.
+FROM gcr.io/distroless/static-debian12@sha256:52dcfbabb7457ea47c82f6e13af8c8a4a1d9f7b0145142b3ecab20f2b888411d
+COPY bin/teleport-jwt-proxy bin/dex /usr/bin/
+COPY THIRD_PARTY_LICENSES/ /usr/share/licenses/teleport-jwt-proxy/proxy/
+COPY bin/dex-licenses/ /usr/share/licenses/teleport-jwt-proxy/dex/
+WORKDIR /
 USER 65532:65532
-EXPOSE 8443 8444 9091
-ENTRYPOINT ["/usr/local/bin/teleport-jwt-proxy"]
+ENTRYPOINT ["/usr/bin/teleport-jwt-proxy"]

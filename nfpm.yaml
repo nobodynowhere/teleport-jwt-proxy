@@ -1,0 +1,71 @@
+name: teleport-jwt-proxy
+arch: amd64
+platform: linux
+version: "${RPM_VERSION}"
+release: "${RPM_RELEASE}"
+description: Teleport JWT authentication bridge for OpenBao with bundled Dex
+license: NOASSERTION
+depends:
+  - systemd
+  - shadow-utils
+  - glibc-common
+  - ca-certificates
+scripts:
+  preinstall: deploy/rpm/preinstall.sh
+  postinstall: deploy/rpm/reload.sh
+  preremove: deploy/rpm/preremove.sh
+  postremove: deploy/rpm/reload.sh
+rpm:
+  buildhost: localhost
+contents:
+  - src: bin/teleport-jwt-proxy
+    dst: /usr/bin/teleport-jwt-proxy
+    file_info: {mode: 0755}
+  - src: bin/dex
+    dst: /usr/bin/dex
+    file_info: {mode: 0755}
+  - src: deploy/systemd/*.service
+    dst: /usr/lib/systemd/system/
+    file_info: {mode: 0644}
+  - dst: /etc/teleport-jwt-proxy
+    type: dir
+    file_info: {mode: 0750, group: teleport-jwt-proxy}
+  - dst: /etc/teleport-jwt-proxy/tls
+    type: dir
+    file_info: {mode: 0750, group: teleport-jwt-proxy}
+  - dst: /etc/dex
+    type: dir
+    file_info: {mode: 0750, group: dex}
+  - dst: /var/lib/dex
+    type: dir
+    file_info: {mode: 0750, owner: dex, group: dex}
+  - src: examples/proxy.yaml
+    dst: /etc/teleport-jwt-proxy/config.yaml
+    type: config|noreplace
+    file_info: {mode: 0640, group: teleport-jwt-proxy}
+  - src: examples/dex.yaml
+    dst: /etc/dex/config.yaml
+    type: config|noreplace
+    file_info: {mode: 0640, group: dex}
+  - src: README.md
+    dst: /usr/share/doc/teleport-jwt-proxy/README.md
+  - src: BUILD-TESTS.md
+    dst: /usr/share/doc/teleport-jwt-proxy/BUILD-TESTS.md
+  - src: deploy/kubernetes/README.md
+    dst: /usr/share/doc/teleport-jwt-proxy/deploy/kubernetes/README.md
+  - src: deploy/systemd/README.md
+    dst: /usr/share/doc/teleport-jwt-proxy/deploy/systemd/README.md
+  - src: examples/dex.yaml
+    dst: /usr/share/doc/teleport-jwt-proxy/examples/dex.yaml
+  - src: examples/proxy.yaml
+    dst: /usr/share/doc/teleport-jwt-proxy/examples/proxy.yaml
+  - src: examples/openbao.md
+    dst: /usr/share/doc/teleport-jwt-proxy/examples/openbao.md
+  - src: examples/teleport-apps.yaml
+    dst: /usr/share/doc/teleport-jwt-proxy/examples/teleport-apps.yaml
+  - src: THIRD_PARTY_LICENSES/
+    dst: /usr/share/licenses/teleport-jwt-proxy/proxy/
+    type: tree
+  - src: bin/dex-licenses/
+    dst: /usr/share/licenses/teleport-jwt-proxy/dex/
+    type: tree

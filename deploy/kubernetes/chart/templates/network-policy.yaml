@@ -1,0 +1,35 @@
+{{- $config := fromYaml (required "supply --set-file proxyConfig=proxy.yaml" .Values.proxyConfig) -}}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ .Release.Name }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: teleport-jwt-proxy
+      app.kubernetes.io/instance: {{ .Release.Name }}
+  policyTypes: [Ingress]
+  ingress:
+    {{- range $listener, $port := dict "application" 8443 "backchannel" 8444 }}
+    {{- $allowed := (index $config.listeners $listener).allowed_cidrs }}
+    {{- if or (not (kindIs "slice" $allowed)) (empty $allowed) }}
+    {{- fail (printf "%s allowed_cidrs must be a nonempty list" $listener) }}
+    {{- end }}
+    {{- range $allowed }}
+    {{- if or (empty .) (hasSuffix "/0" .) }}
+    {{- fail (printf "invalid or unrestricted %s CIDR" $listener) }}
+    {{- end }}
+    {{- end }}
+    - from:
+        {{- with index $.Values (printf "%sPeers" $listener) }}
+        {{- toYaml . | nindent 8 }}
+        {{- else }}
+        {{- range $allowed }}
+        - ipBlock:
+            cidr: {{ . | quote }}
+        {{- end }}
+        {{- end }}
+      ports:
+        - protocol: TCP
+          port: {{ $port }}
+    {{- end }}

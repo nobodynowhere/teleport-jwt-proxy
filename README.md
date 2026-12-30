@@ -1,14 +1,17 @@
-# Teleport JWT Proxy — v0.3.0
+# Teleport JWT Proxy — v0.4.0
 
 A small standalone Go service that turns verified Teleport Application Access
 assertions into trusted identity headers for upstream Dex's `authproxy`
 connector. Dex remains the OpenID Connect (OIDC) provider; OpenBao remains a
 normal OIDC client. No OpenBao or Dex fork is required.
 
-**Target:** Linux AMD64, native systemd first. The included proxy and Dex binaries are statically
-linked and do not require Go on the destination host. The bundled artifacts
-are a working implementation plus deployment examples, not a certified
-production integration. Dex v2.46.1 is bundled as a separate upstream binary. Teleport, OpenBao, and PostgreSQL remain separate dependencies.
+Run `mage release` to build both deployment options for Linux AMD64.
+The [Oracle Linux 9 RPM](deploy/systemd/README.md) installs both systemd
+services with DNF. The [Helm chart and image](deploy/kubernetes/README.md)
+run the same two executables in separate containers in one pod.
+Each distribution includes unmodified Dex v2.46.1. OpenBao, Teleport and
+persistent PostgreSQL remain external. Live interoperability still needs
+testing.
 
 ## Architecture
 
@@ -60,26 +63,22 @@ token/userinfo endpoints even with a valid Teleport assertion. All inbound
 before forwarding. The proxy injects mapped headers only on
 `/callback/teleport`. No identity is injected on the backchannel.
 
-## Package layout
+## Release files
 
-```text
-bin/teleport-jwt-proxy         # precompiled Linux AMD64
-bin/dex                       # upstream Dex v2.46.1, Linux AMD64
-bin/SHA256SUMS                 # checksums for both release binaries
-bin/dex-licenses/              # Dex and linked dependency license notices
-main.go                       # Go CLI entry point (root package)
-magefile.go                   # Mage build / verification / release targets
-mage_dex.go                    # pinned Dex source download and build
-internal/bridge/              # config, JWT/JWKS, reverse proxy, metrics, tests
-examples/proxy.yaml
-examples/dex.yaml
-examples/teleport-apps.yaml
-examples/openbao.md
-deploy/systemd/*.service
-scripts/install.sh
-Dockerfile                    # optional second-stage sidecar image
-go.mod / go.sum
-```
+| Artifact under `dist/` | Use |
+|---|---|
+| `teleport-jwt-proxy-0.4.0-1.el9.x86_64.rpm` | Install both systemd services on OL9 |
+| `teleport-jwt-proxy-0.4.0-linux-amd64.image.tar` | Load the shared image into your registry or nodes |
+| `teleport-jwt-proxy-0.4.0.tgz` | Install the Helm chart with your non-secret proxy settings and existing Secrets |
+
+Each artifact has a `.sha256` file. Builds do not publish images, sign
+artifacts, deploy workloads or modify OpenBao. Use your distribution
+pipeline to sign packages and verify provenance.
+
+**Installing alongside OpenBao on one Linux test server?** Start with
+[Build, transfer and install on the OpenBao host](deploy/systemd/README.md).
+It uses a loopback backchannel for a native, single-node OpenBao service.
+The separate-host examples below use a private network instead.
 
 ## 1. Plan DNS using hosts files
 
@@ -123,36 +122,93 @@ OpenBao pod spec using `hostAliases` or configure cluster DNS; editing the
 Kubernetes node's /etc/hosts is not sufficient. Do not overwrite all of
 /etc/hosts with these fragments.
 
-## 2. Install on the Linux Dex host
+## 2. Install on Oracle Linux 9
+
+After transferring the RPM and checksum to an x86_64 server, run the
+following from their directory. Review any [existing manual installation](deploy/systemd/README.md)
+first. For Helm, follow the [Kubernetes instructions](deploy/kubernetes/README.md).
 
 ```sh
-cd teleport-jwt-proxy
-sudo ./scripts/install.sh
+rpm_file=teleport-jwt-proxy-0.4.0-1.el9.x86_64.rpm
+sha256sum -c "$rpm_file.sha256" && sudo dnf install "./$rpm_file"
 ```
 
-This installs both binaries into /usr/local/bin, creates dedicated non-login
-users, places root-owned example configs and units, and reloads systemd.
-Existing configs and unit files are kept. It does not start anything, edit
-firewall rules or touch hosts files. No Go, Mage, internet access, or extra
-Dex web assets are needed on the destination server; PostgreSQL and TLS
-still need to be configured. Review existing Dex database migrations before
-replacing an already deployed Dex release.
-
-The pinned upstream Dex v2.46.1 build uses Go 1.27.5, Linux AMD64, CGO disabled.
-The release archive contains the original Dex web assets embedded in its
-binary. PostgreSQL remains the supported persistent database for this bundle;
-CGO-dependent SQLite is not supported. See
-[Dex v2.46.1 upstream release](https://github.com/dexidp/dex/releases/tag/v2.46.1).
-No custom Dex connector or source-code modifications are used.
+The single RPM installs both executables in `/usr/bin`, units in
+`/usr/lib/systemd/system`, dedicated service accounts, and root-owned
+configuration files. Locally edited configuration survives upgrades.
+The package leaves both services stopped on first installation. It does
+not change DNS, firewall policy, OpenBao or database settings. Dex embeds
+its web assets. The target needs no build tools.
 
 Edit `/etc/dex/config.yaml` and `/etc/teleport-jwt-proxy/config.yaml`. Use
 actual cluster name, audience, names, ports, source IPs and credentials.
-The example uses your own dedicated PostgreSQL database rather than
-ephemeral storage. Give its dedicated owner sufficient schema privileges for
-Dex migrations. A Postgres CA and verifiable server hostname are required by
-the sample. Do not use a shared application database. Keep Dex's config
-root:dex 0640. Generate the OAuth client secret using, for example,
-`openssl rand -hex 32` in a secure terminal; never commit it.
+Keep Dex's config root:dex 0640. Generate the OAuth client secret using,
+for example, `openssl rand -hex 32` in a secure terminal. Use the same
+secret in OpenBao and keep it out of the repository.
+
+### Choose Dex storage
+
+Only Dex needs storage. The JWT proxy is stateless. This setup leaves
+OpenBao's storage and Teleport's identity data alone. Dex stores sensitive
+OIDC state including signing keys, authorization requests and codes.
+
+**Persistent deployment.** Use the PostgreSQL configuration in
+[examples/dex.yaml](examples/dex.yaml). An existing PostgreSQL server is
+fine. Give Dex its own database and login. Keep its password separate
+from the OAuth client secret. Dex [runs migrations automatically](https://dexidp.io/docs/configuration/storage/#sql)
+when it connects. It needs to create and alter its tables. Back up an
+existing Dex database before upgrading because migrations have no automatic
+rollback.
+
+For a fresh database, run the following in an administrator's `psql`
+session after checking that both names are available. The
+[`\password` prompt](https://www.postgresql.org/docs/current/app-psql.html)
+keeps the password out of command history.
+
+```sql
+CREATE ROLE dex LOGIN;
+\password dex
+CREATE DATABASE dex OWNER dex;
+\connect dex
+REVOKE CREATE ON SCHEMA public FROM PUBLIC;
+GRANT USAGE, CREATE ON SCHEMA public TO dex;
+```
+
+Allow the Dex host to connect to that database as the Dex role over TLS
+(default TCP 5432). Configure PostgreSQL access rules and the firewall for
+the actual Dex source address. On the Dex host, set `storage.config` in
+`/etc/dex/config.yaml` to the database hostname, port, database, user and
+password. Keep `ssl.mode: verify-full` and `ssl.caFile: /etc/dex/postgres-ca.pem`.
+Use a hostname covered by the [database server certificate](https://www.postgresql.org/docs/current/libpq-ssl.html).
+Install its issuing CA after the installer creates the Dex account.
+
+```sh
+sudo install -o root -g dex -m 0640 postgres-ca.pem /etc/dex/postgres-ca.pem
+```
+
+If the PostgreSQL client is available, test from the Dex host with the
+real hostname and enter the database password when prompted. Expect
+`dex`, `dex` and true for both schema privileges with the default names.
+
+```sh
+sudo -u dex psql -X -W \
+  'host=postgres.example.com port=5432 dbname=dex user=dex sslmode=verify-full sslrootcert=/etc/dex/postgres-ca.pem' \
+  -c "SELECT current_database(), current_user, has_schema_privilege('public', 'USAGE'), has_schema_privilege('public', 'CREATE');"
+```
+
+**Temporary single-instance test.** To test login before PostgreSQL is
+available, replace the entire `storage` block in `/etc/dex/config.yaml`
+with the following. Leave the rest of the file intact.
+
+```yaml
+storage:
+  type: memory
+```
+
+Skip the database and its CA for this test. Keep both proxy listeners on
+TLS. Restarting Dex discards signing keys and pending authorization state.
+Switching to PostgreSQL starts a separate store. Repeat the login test
+after switching. Use persistent storage for ongoing deployments.
 
 ### TLS
 
@@ -165,7 +221,7 @@ TLS certificate must separately cover its app names as used by browser clients.
 ```sh
 sudo install -o root -g teleport-jwt-proxy -m 0640 fullchain.pem /etc/teleport-jwt-proxy/tls/fullchain.pem
 sudo install -o root -g teleport-jwt-proxy -m 0640 privkey.pem /etc/teleport-jwt-proxy/tls/privkey.pem
-sudo -u teleport-jwt-proxy /usr/local/bin/teleport-jwt-proxy --check-config
+sudo -u teleport-jwt-proxy /usr/bin/teleport-jwt-proxy --check-config
 ```
 
 Provide the CA for Teleport JWKS in `authentication.jwt.ca_file` if not
@@ -355,7 +411,9 @@ mage -l
 | `mage vet` | Go static analysis |
 | `mage fmt` | Format Go source, including the Mage file |
 | `mage verify` | Dependency integrity, tests and vet |
-| `mage release` | Verify, build both Linux AMD64 binaries, write checksums and package in `dist/` |
+| `mage rpm` | Verify and build the single OL9 RPM |
+| `mage helm` | Verify and build the chart and Linux AMD64 image archive |
+| `mage release` | Verify and compile once, package both formats and generate checksums |
 | `mage clean` | Remove build and release outputs |
 
 Dex stays in a separate upstream Go module; no Dex dependencies are added to
@@ -367,24 +425,23 @@ The proxy and Dex are both pure-Go cross-compiles, so no Linux cross-C
 compiler is needed on macOS. SQLite is not supported in the CGO-disabled
 Dex build.
 
-The native build is deliberately separate from the Linux distribution binary
-to avoid accidentally installing or packaging an ARM64/macOS binary.
-To create the systemd installation bundle:
+The release targets use pinned Go tools via `go run`. The packages
+stay outside `go.mod`. Mage uses nFPM v2.49.2, Helm v3.22.2 and crane
+v0.20.7. Image builds also require access to the digest-pinned distroless
+base at `gcr.io`. They run without a Docker or Podman daemon. The
+Dockerfile is available for an equivalent manual build. Keep real configs
+and secrets outside the source tree. Only ship reviewed examples.
 
 ```sh
 mage race
 mage release
 (cd bin && sha256sum -c SHA256SUMS)
-go version -m bin/teleport-jwt-proxy
-go version -m bin/dex
+(cd dist && sha256sum -c teleport-jwt-proxy-0.4.0*.sha256)
 ```
 
-On Linux AMD64, you can also run `./bin/teleport-jwt-proxy --version` and
-`./bin/dex version`. Standalone build targets write per-binary checksums;
-`mage release` creates the combined checksum manifest needed by the installer. The
-archive and SHA-256 sidecar are generated under `dist/`. The release follows
-the existing installer and Dockerfile paths. The Go runtime version is
-embedded in the binary, along with the application release version.
+On macOS substitute `shasum -a 256` for `sha256sum`. On Linux AMD64
+check both versions with `./bin/teleport-jwt-proxy --version` and
+`./bin/dex version`. See [release verification](BUILD-TESTS.md).
 
 Unit tests use
 locally generated signing keys, TLS JWKS, and a simulated Dex upstream
@@ -395,19 +452,14 @@ maps group headers, but the connector overview table has historically
 lagged behind this implementation. Verify groups in a real issued Dex ID
 token and in OpenBao before production rollout. Pin and retest Dex upgrades.
 
-## 9. Kubernetes (secondary, not deployed or tested)
+## 9. Kubernetes with Helm
 
-Build the provided Dockerfile for linux/amd64 after `mage buildLinux`. Place the
-adapter and Dex containers in the same pod (shared loopback), mount the
-configuration and TLS material as read-only volumes, run as distinct
-non-root UIDs, set backchannel address to 0.0.0.0:8444, and map Service port
-443 to targetPort 8444. Another Service or app origin targets TLS 8443.
-Do not expose Dex's 5556 port via a Service. Restrict direct loopback access
-to Dex with an appropriate pod/host control; Kubernetes NetworkPolicy alone
-does not isolate same-pod loopback. Verify OpenBao's real network peer under
-Service SNAT and configure appropriate CIDRs. Use exec probes or a monitor
-sharing the pod's loopback for 9091. Do not put other workloads in this pod.
-The Dockerfile is a starting point only; systemd is the supported first phase.
+See the [Kubernetes test deployment](deploy/kubernetes/README.md) for the
+image builds, configuration, access controls, rollout and validation steps.
+It targets Linux AMD64 nodes on Kubernetes 1.33+ with the JWT proxy as a
+native sidecar alongside Dex. Two private Services reach the TLS listeners.
+Dex and monitoring stay on pod loopback. The proxy's `--probe=healthz` and
+`--probe=readyz` commands run inside its container.
 
 ## References
 

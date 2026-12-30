@@ -1,0 +1,129 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: teleport-jwt-proxy
+      app.kubernetes.io/instance: {{ .Release.Name }}
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: teleport-jwt-proxy
+        app.kubernetes.io/instance: {{ .Release.Name }}
+      annotations:
+        checksum/config: {{ include (print $.Template.BasePath "/config.yaml") . | sha256sum }}
+    spec:
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      nodeSelector:
+        kubernetes.io/os: linux
+        kubernetes.io/arch: amd64
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 45
+      securityContext:
+        runAsNonRoot: true
+        fsGroup: 65530
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        - name: proxy
+          image: {{ include "bridge.image" . | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: ["/usr/bin/teleport-jwt-proxy"]
+          restartPolicy: Always
+          ports:
+            - name: application
+              containerPort: 8443
+            - name: backchannel
+              containerPort: 8444
+          securityContext:
+            runAsUser: 65532
+            runAsGroup: 65532
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: proxy-settings
+              mountPath: /etc/teleport-jwt-proxy
+              readOnly: true
+          # Startup must succeed before Dex starts. Only readiness depends on Dex.
+          startupProbe:
+            exec:
+              command: ["/usr/bin/teleport-jwt-proxy", "--probe=healthz"]
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 15
+          livenessProbe:
+            exec:
+              command: ["/usr/bin/teleport-jwt-proxy", "--probe=healthz"]
+            periodSeconds: 20
+            timeoutSeconds: 3
+          readinessProbe:
+            exec:
+              command: ["/usr/bin/teleport-jwt-proxy", "--probe=readyz"]
+            periodSeconds: 5
+            timeoutSeconds: 3
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              memory: 256Mi
+      containers:
+        - name: dex
+          image: {{ include "bridge.image" . | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: ["/usr/bin/dex"]
+          args: ["serve", "/etc/dex/config.yaml"]
+          env:
+            - name: DEX_SESSIONS_ENABLED
+              value: "false"
+          securityContext:
+            runAsUser: 65531
+            runAsGroup: 65531
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: dex-settings
+              mountPath: /etc/dex
+              readOnly: true
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              memory: 512Mi
+      volumes:
+        - name: proxy-settings
+          projected:
+            defaultMode: 0440
+            sources:
+              - configMap:
+                  name: {{ .Release.Name }}-proxy
+              - secret:
+                  name: {{ .Values.tlsSecret }}
+                  items:
+                    - key: tls.crt
+                      path: tls/fullchain.pem
+                    - key: tls.key
+                      path: tls/privkey.pem
+        - name: dex-settings
+          secret:
+            secretName: {{ .Values.dexSecret }}
+            defaultMode: 0440
+            items:
+              - key: config.yaml
+                path: config.yaml
+              {{- if .Values.mountPostgresCA }}
+              - key: postgres-ca.pem
+                path: postgres-ca.pem
+              {{- end }}
