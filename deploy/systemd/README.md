@@ -601,7 +601,8 @@ Match what you see during sign-in to the fix.
 | Unauthorized | `issuer` or `audiences` does not match the Teleport token | Set `issuer` to the `Cluster` name from `tsh status`, and `audiences` to the exact `uri` of the `dex` app in `teleport.yaml` |
 | Bad Request, Unregistered redirect_uri | Dex does not have OpenBao's callback URL | Add the exact URL to `redirectURIs` in `/etc/dex/config.yaml` |
 | Service Unavailable | The proxy cannot load Teleport's signing keys | Check `jwks_url` and that the host can reach it |
-| Signed in, but no access | The Teleport role is not mapped to a policy | Check the group and alias (step 6) |
+| Signed in, but no access | The Teleport role is not mapped to a policy | [Check the user's policies](#check-the-signed-in-users-policies), then the group and alias (step 6) |
+| **Groups** and **Entities** missing under **Access** in the OpenBao UI | The user's policy does not allow listing them | Add the identity paths shown in `openbao.md` under "Show groups and entities in the UI" |
 
 The proxy config is `/etc/teleport-jwt-proxy/config.yaml`. Restart the
 service whose file you changed, then sign in again.
@@ -623,6 +624,31 @@ To see service logs:
 ```sh
 sudo journalctl -u dex -u teleport-jwt-proxy -n 100 --no-pager
 ```
+
+### Check the signed-in user's policies
+
+The OpenBao UI has no page that shows your own policies. Use its built-in
+console, which works for any signed-in user with the `default` policy. Select
+the terminal icon and run:
+
+```text
+read -field=identity_policies auth/token/lookup-self
+```
+
+This lists the policies that came from your groups. With the example in step 6
+it should include `admin-policy`. For the policies set by the login itself,
+normally just `default`, run:
+
+```text
+read -field=policies auth/token/lookup-self
+```
+
+Keep the `-field` option. Without it, the output includes your token.
+
+If the first command says the field is not present, none of your Teleport roles
+matched a group that has a policy. Run `tsh status` on your workstation and
+compare the `Roles` line with the alias names in OpenBao. They must match
+exactly, including case. After fixing a mapping, sign out and sign in again.
 
 ## 8. Upgrades and removal
 
