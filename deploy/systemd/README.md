@@ -227,7 +227,12 @@ and keep SELinux enforcing. Verify access after startup in step 5.
 ### Generate and install TLS certificates
 
 These steps create the JWT proxy's own certificate. One certificate covers
-both of its listeners.
+both of its listeners. Choose **one** way to get it signed.
+
+| Option | Use it for | Follow |
+|---|---|---|
+| **CA-issued (preferred)** | Production, and testing whenever your CA can sign it | A, B1, C, D |
+| Self-signed | A short test when no CA is available | A, B2, C, D |
 
 | Connection | TLS terminates at | DNS name the client verifies |
 |---|---|---|
@@ -238,7 +243,7 @@ both of its listeners.
 
 On `bost-vault-01.sub.example.com`, run the following as the installation
 operator. Keep the private working directory outside the checkout. Save
-its path so you can resume after the CA responds.
+its path so you can resume later. Both options start here.
 
 ```sh
 umask 077
@@ -256,8 +261,12 @@ openssl req -in jwt-proxy.csr -noout -verify -text
 Check that both DNS names appear under **Subject Alternative Name**.
 OpenBao still verifies the DNS name when it connects to `127.0.0.1`.
 The service starts unattended, so protect its unencrypted key with file
-permissions. Send only `jwt-proxy.csr` to your internal CA. Request a TLS
-server certificate that includes both DNS names.
+permissions.
+
+#### B1. CA-issued certificate (preferred)
+
+Send only `jwt-proxy.csr` to your CA. Request a TLS server certificate that
+includes both DNS names.
 
 Save the returned leaf as `server.pem`, the issuing intermediates in order
 as `intermediates.pem`, and the verified public root as `issuer-ca.pem`.
@@ -268,42 +277,35 @@ cat server.pem intermediates.pem > fullchain.pem
 ```
 
 If the root directly signed the leaf, use `cp server.pem fullchain.pem`.
-With a CA-issued certificate, skip to C.
+Skip B2 and continue with C.
 
-#### B. Optional isolated lab CA
+#### B2. Self-signed certificate (testing only)
 
-If you have no internal CA for the test, use a separate, protected lab
-signing machine. Transfer the CSR there, inspect it, and run these
-commands in a fresh directory. OpenSSL prompts for a passphrase to
-encrypt the CA key. Use this CA only for the isolated test.
+Use this instead of B1 when no CA is available. In the same working
+directory, sign the request with the proxy's own key.
 
 ```sh
-umask 077
-openssl req -in jwt-proxy.csr -noout -verify -text
-openssl req -x509 -newkey rsa:3072 -sha256 -days 30 \
-  -keyout lab-ca.key -out issuer-ca.pem -subj '/CN=JWT Proxy Lab CA' \
-  -addext 'basicConstraints=critical,CA:TRUE,pathlen:0' \
-  -addext 'keyUsage=critical,keyCertSign,cRLSign'
 cat > server.ext <<'EOF'
 basicConstraints=critical,CA:FALSE
 keyUsage=critical,digitalSignature,keyEncipherment
 extendedKeyUsage=serverAuth
 subjectAltName=DNS:bost-vault-01.sub.example.com,DNS:dex.labapps.sub.example.com
 EOF
-openssl x509 -req -in jwt-proxy.csr -CA issuer-ca.pem -CAkey lab-ca.key \
-  -CAcreateserial -days 14 -sha256 -extfile server.ext -out server.pem
-openssl x509 -in issuer-ca.pem -noout -fingerprint -sha256
+openssl x509 -req -in jwt-proxy.csr -signkey privkey.pem \
+  -days 30 -sha256 -extfile server.ext -out server.pem
+cp server.pem fullchain.pem
+cp server.pem issuer-ca.pem
 ```
 
-Keep `lab-ca.key` on the signing machine. Return only `server.pem` and
-`issuer-ca.pem` to the working directory on `bost-vault-01`. Confirm the
-CA fingerprint through a trusted channel. Run `cp server.pem fullchain.pem`
-there. Remove lab trust when testing ends.
+The certificate is its own issuer, so `issuer-ca.pem` is a copy of it. The
+remaining steps use the same file names for both options. It expires after
+30 days. Each replacement must be given to OpenBao again. Move to a
+CA-issued certificate before production.
 
 #### C. Verify and install the JWT proxy certificate
 
-Back in the private working directory on `bost-vault-01`, confirm the
-issued certificate lists **both** DNS names under Subject Alternative Name.
+In the private working directory on `bost-vault-01`, confirm the
+certificate lists **both** DNS names under Subject Alternative Name.
 Check the expiry date and chain using OpenSSL 3. Both hostname checks must
 print `server.pem: OK`. The proxy's config check also loads the key pair.
 
@@ -326,22 +328,30 @@ the private key after installation. Restart the JWT proxy on renewal.
 
 #### D. Configure client trust
 
-* **Teleport App Service on 8443.** Its process must trust the CA that
-  signed `server.pem`. If the CA is already trusted, skip the trust-store
+| Client | CA-issued | Self-signed |
+|---|---|---|
+| Teleport App Service on 8443 | Trust the CA on that host | `insecure_skip_verify: true` on the `dex` app |
+| OpenBao on 443 | `oidc_discovery_ca_pem`, if it does not already trust the CA | `oidc_discovery_ca_pem` required |
+
+* **Teleport App Service on 8443.** With a CA-issued certificate, its process
+  must trust the issuing CA. If the CA is already trusted, skip the trust-store
   change. For a dedicated OL9 agent where system-wide trust is approved,
   transfer the verified public CA certificate to that agent and follow
   [Oracle's trust-store procedure](https://docs.oracle.com/en/operating-systems/oracle-linux/certmanage/manually_adding_trusted_certificates.html).
-  Restart the agent when applying step 6. For initial testing you can skip
-  this trust change and use `insecure_skip_verify` as shown in step 6.
+  Restart the agent when applying step 6.
 
   ```sh
   sudo install -o root -g root -m 0644 issuer-ca.pem /etc/pki/ca-trust/source/anchors/jwt-proxy-ca.pem
   sudo update-ca-trust extract
   ```
 
-* **OpenBao on 443.** If its process does not already trust this CA,
-  include `oidc_discovery_ca_pem=@/path/to/issuer-ca.pem` in the
-  OIDC configuration command in `openbao.md` in step 6.
+  With a self-signed certificate, skip the trust-store change and use
+  `insecure_skip_verify` as shown in step 6. You can also use that setting
+  for initial testing with a CA-issued certificate.
+
+* **OpenBao on 443.** With a self-signed certificate, or a CA that its process
+  does not already trust, include `oidc_discovery_ca_pem=@/path/to/issuer-ca.pem`
+  in the OIDC configuration command in `openbao.md` in step 6.
   The path is on the machine running the Bao CLI. For the step 5 HTTPS
   checks, add `--cacert "$tls_work/issuer-ca.pem"` to each curl command.
 * **JWT proxy fetching Teleport JWKS.** The optional
@@ -359,8 +369,8 @@ sudo systemctl status --no-pager dex.service teleport-jwt-proxy.service
 
 Run these checks **on the OpenBao host**, where step 4 points the issuer
 name at the local backchannel. Use the real issuer hostname. Add
-`--cacert /path/to/issuer-ca.pem` to the HTTPS checks if the issuing CA is
-private and absent from the system trust store.
+`--cacert /path/to/issuer-ca.pem` to the HTTPS checks if the certificate is
+self-signed or its CA is absent from the system trust store.
 
 1. Readiness. Expect `ready`.
 
@@ -408,7 +418,7 @@ changes in the existing `app_service.apps` list.
 2. Append `dex` to the existing OpenBao entry's `required_apps` list.
    Keep the existing name, URI, public address, labels and other settings.
 3. For testing, keep `insecure_skip_verify: true` on the `dex` entry so a
-   private CA or certificate name mismatch does not block the login test.
+   self-signed certificate, private CA or name mismatch does not block the login test.
    If the existing OpenBao entry has the same TLS problem, add it there too.
 
 The complete subsection below assumes OpenBao listens on HTTPS port 8200.
@@ -432,8 +442,8 @@ app_service:
         - dex
 ```
 
-**Before production**, remove `insecure_skip_verify` and have the App Service
-trust the issuing CA ([Configure client trust](#d-configure-client-trust)).
+**Before production**, use a CA-issued certificate, remove
+`insecure_skip_verify` and have the App Service trust the issuing CA ([Configure client trust](#d-configure-client-trust)).
 While it is set, Teleport does not check which server receives the user's
 signed assertion. It affects only the App Service connection to that app.
 OpenBao still verifies the certificate on 443.
